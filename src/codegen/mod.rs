@@ -11,7 +11,7 @@ use llvm_sys::target::{LLVMCopyStringRepOfTargetData, LLVM_InitializeAllAsmParse
 use llvm_sys::target_machine::{LLVMCodeGenOptLevel, LLVMCodeModel, LLVMCreateTargetDataLayout, LLVMCreateTargetMachine, LLVMDisposeTargetMachine, LLVMGetDefaultTargetTriple, LLVMGetTargetFromTriple, LLVMRelocMode, LLVMTargetMachineRef};
 use crate::analysis::BindingId;
 use crate::analysis::ty::Ty;
-use crate::analysis::typed_ast::{BinOpKind, Block, Expr, ExprKind, LitKind, Variable};
+use crate::analysis::typed_ast::{BinOpKind, Block, CType, Expr, ExprKind, LitKind, NativeFunctionArg, Variable};
 use crate::parser::ast::EffectArg;
 
 /// AnyValue is essentially a tagged union.
@@ -269,6 +269,9 @@ pub fn match_expr(context: &mut CodegenContext, expr: &Expr) -> Result<AnyValue>
         ExprKind::EffectCall(name, args) => {
             effect_call(context, name, args)
         }
+        ExprKind::NativeFunction(name, args) => {
+            native_function(context, name, args)
+        }
         _ => {
             Err(anyhow::anyhow!("Unimplemented expression"))
         }
@@ -291,6 +294,7 @@ pub fn effect_decl(context: &mut CodegenContext, name: &String, args: &Vec<Effec
     }
     LLVMPositionBuilderAtEnd(context.builder, bb);
     emit_block(context, block)?;
+    LLVMBuildRetVoid(context.builder);
     LLVMPositionBuilderAtEnd(context.builder, orig_bb);
     Ok(AnyValue::new_void(context))
 } }
@@ -306,6 +310,22 @@ pub fn effect_call(context: &mut CodegenContext, name: &String, args: &Vec<Expr>
     }
     LLVMBuildCall2(context.builder, LLVMGlobalGetValueType(function), function,
         value_args.as_mut_ptr(), value_args.len() as u32, c"".as_ptr());
+
+    Ok(AnyValue::new_void(context))
+} }
+pub fn native_function(context: &mut CodegenContext, name: &String, args: &Vec<NativeFunctionArg>) -> Result<AnyValue> { unsafe {
+    let args = args.iter().map(|arg|
+        (arg.name.clone(), match arg.ctype {
+            CType::Int => LLVMInt32TypeInContext(context.context),
+            CType::Float => LLVMFloatTypeInContext(context.context),
+            CType::CString => LLVMPointerTypeInContext(context.context, 0),
+            CType::Bool => LLVMInt1TypeInContext(context.context),
+        })).collect::<Vec<_>>();
+    let (_, arg_types): (Vec<_>, Vec<_>) = args.into_iter().unzip();
+    let function_type = LLVMFunctionType(LLVMVoidTypeInContext(context.context),
+                                         arg_types.as_ptr() as *mut LLVMTypeRef, arg_types.len() as u32, LLVMBool::from(false));
+    let function = LLVMAddFunction(context.module, (name.clone() + "\0").as_ptr() as *const i8,
+        function_type);
 
     Ok(AnyValue::new_void(context))
 } }

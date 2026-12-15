@@ -19,6 +19,7 @@ pub enum ExprKind {
 
     Effect(String, Vec<ast::EffectArg>, Block),
     EffectCall(String, Vec<Expr>),
+    NativeFunction(String, Vec<NativeFunctionArg>), // function name, argument names
     Set(Variable, Box<Expr>),
     If(Box<Expr>, Block, Option<Box<Expr>>),
     Block(Block),
@@ -103,6 +104,28 @@ impl Display for BinOpKind {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct NativeFunctionArg {
+    pub name: String,
+    pub ctype: CType,
+    pub span: Span,
+}
+impl From<ast::NativeFunctionArg> for NativeFunctionArg {
+    fn from(arg: ast::NativeFunctionArg) -> Self {
+        NativeFunctionArg {
+            name: arg.name,
+            ctype: arg.ctype,
+            span: arg.span,
+        }
+    }
+}
+#[derive(Debug, Clone, PartialEq)]
+pub enum CType {
+    Int,
+    Float,
+    CString,
+    Bool,
+}
 #[derive(Debug, Clone, PartialEq)]
 pub struct Variable {
     pub name: String,

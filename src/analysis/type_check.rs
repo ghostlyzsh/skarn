@@ -36,6 +36,13 @@ impl TypeChecker {
                     span: expr.span,
                 })
             }
+            ast::ExprKind::NativeFunction(name, args) => {
+                Ok(typed_ast::Expr {
+                    kind: typed_ast::ExprKind::NativeFunction(name.clone(), args.iter().map(|arg| arg.clone().into()).collect()),
+                    ty: Ty::Void,
+                    span: expr.span,
+                })
+            }
             ast::ExprKind::Block(block) => {
                 self.check_block(block).map(|typed_block| typed_ast::Expr {
                     kind: typed_ast::ExprKind::Block(typed_block),

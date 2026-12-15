@@ -1,7 +1,8 @@
 use crate::lexer::{Token, TokenKind};
 use crate::lexer::TokenKind::*;
-use crate::parser::ast::{BinOpKind, Block, Effect, Expr, ExprKind, LitKind, Variable};
+use crate::parser::ast::{BinOpKind, Block, Effect, Expr, ExprKind, LitKind, NativeFunctionArg, Variable};
 use anyhow::{Error, Result};
+use crate::analysis::typed_ast::CType;
 use crate::span::error::{ErrorKind, PError};
 use crate::span::error::ErrorKind::*;
 use crate::span::{SourceFile, Span};
@@ -77,6 +78,7 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
                             .unwrap_or(false) => {
                                 return self.effect_call();
                             }
+                        "native" => return self.native_function(),
                         _ => {}
                     }
                 }
@@ -169,6 +171,7 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
                 break;
             }
             if let Some(Token { kind: Newline, .. }) = self.first() {
+                self.next();
                 break;
             }
             expr_args.push(self.expr()?);
@@ -180,6 +183,62 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
         Ok(Expr {
             span: Span::new(start_span.start, expr_args.last().map(|expr| expr.span.end).unwrap_or(start_span.end)),
             kind: ExprKind::EffectCall(name.clone(), expr_args),
+        })
+    }
+    pub fn native_function(&mut self) -> Result<Expr> {
+        let Token { span: start_span, .. } = self.next().unwrap(); // consume 'native'
+        let Token { kind: Ident(name), span: name_span } = self.next().unwrap() else {
+            return Err(self.error(UnexpectedToken, Span::at(self.current_pos), "Expected native function name"));
+        };
+        if let Some(Token { kind, span }) = self.first() {
+            if kind != OpenParen {
+                return Err(self.error(UnexpectedToken, span, "Expected opening parenthesis \'(\'"));
+            }
+        } else {
+            return Err(self.error(EarlyEof, Span::at(self.current_pos), "Expected opening parenthesis \'(\'"));
+        }
+        self.next(); // consume '('
+
+        let mut args = Vec::new();
+        loop {
+            if let Some(Token { kind, span }) = self.first() {
+                match kind {
+                    Ident(ident) => {
+                        args.push(NativeFunctionArg {
+                            name: ident,
+                            ctype: CType::CString, // default type
+                            span,
+                        });
+                        self.next(); // consume identifier
+                    }
+                    Comma => {
+                        self.next(); // consume ','
+                    }
+                    CloseParen => {
+                        self.next(); // consume ')'
+                        break;
+                    }
+                    Newline => {
+                        return Err(self.error(UnexpectedToken, span, "Expected argument name or closing parenthesis \')\', found new line"));
+                    }
+                    _ => {
+                        return Err(self.error(UnexpectedToken, span, "Expected argument name or closing parenthesis \')\'"));
+                    }
+                }
+            } else {
+                return Err(self.error(EarlyEof, Span::at(self.current_pos), "Unexpected end of input"));
+            }
+        }
+        if let Some(Token { kind, span }) = self.first() {
+            if kind != Newline {
+                return Err(self.error(UnexpectedToken, span, "Expected newline after native function declaration"));
+            }
+            self.next(); // consume newline
+        }
+
+        Ok(Expr {
+            span: Span::new(start_span.start, name_span.end),
+            kind: ExprKind::NativeFunction(name.clone(), args),
         })
     }
     pub fn if_expr(&mut self) -> Result<Expr> {

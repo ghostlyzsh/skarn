@@ -112,6 +112,11 @@ impl Resolver {
                 }
                 Ok(())
             }
+            ExprKind::NativeFunction(name, _) => {
+                self.scopes.push(Scope::new(ScopeType::Variable));
+                self.scopes.last_mut().unwrap().bindings.insert(name.clone(), BindingId::new());
+                Ok(())
+            }
         }
     }
     pub fn resolve_variable(&mut self, var: &Variable) -> Option<BindingId> {

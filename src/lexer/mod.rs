@@ -24,6 +24,7 @@ pub enum TokenKind {
     Text(String, bool), // any text surrounded by double quotes, (text, did_close)
     NumberDot,
 
+    Comma, // ,
     OpenParen, // (
     CloseParen, // )
     OpenBrace, // {
@@ -166,6 +167,7 @@ impl<'a> Cursor<'a> {
             '\n' => {
                 Newline
             },
+            ',' => Comma,
             '+' => Plus,
             '*' => Star,
             '/' => Slash,
