@@ -393,7 +393,7 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
                     }
                 }
             } else {
-                return Err(self.error(EarlyEof, Span::at(self.current_pos), "Unexpected end of input"));
+                break;
             }
         }
 

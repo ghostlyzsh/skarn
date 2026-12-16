@@ -8,6 +8,7 @@ use crate::span::Span;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScopeType {
     Variable,
+    NativeFunction,
     Block,
 }
 
@@ -94,7 +95,7 @@ impl Resolver {
             ExprKind::Literal(_) => { Ok(()) }
             ExprKind::Effect(_, args, block) => {
                 let previous_scope_stack = self.scopes.clone();
-                self.scopes.clear();
+                self.scopes = self.scopes.iter().filter(|scope| scope.scope_type == ScopeType::NativeFunction).cloned().collect::<Vec<Scope>>();
                 let mut scope = Scope::new(ScopeType::Block);
                 scope.variable_bindings.extend(args.iter_mut().map(|arg| {
                     let binding_id = BindingId::new();
@@ -116,7 +117,7 @@ impl Resolver {
                 Ok(())
             }
             ExprKind::NativeFunction(name, binding_id, _) => {
-                self.scopes.push(Scope::new(ScopeType::Variable));
+                self.scopes.push(Scope::new(ScopeType::NativeFunction));
                 let new_binding_id = BindingId::new();
                 self.scopes.last_mut().unwrap().native_bindings.insert(name.clone(), new_binding_id);
                 *binding_id = Some(new_binding_id);
