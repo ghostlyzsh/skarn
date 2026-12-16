@@ -1,8 +1,9 @@
 use std::collections::HashMap;
-use crate::parser::ast::{Expr, ExprKind, Variable};
+use crate::parser::ast::{Call, Expr, ExprKind, Variable};
 use anyhow::Result;
 use crate::analysis::BindingId;
 use crate::span::error::{ErrorKind, PError};
+use crate::span::Span;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScopeType {
@@ -13,13 +14,15 @@ pub enum ScopeType {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scope {
     /// map of variable name to binding ID
-    pub bindings: HashMap<String, BindingId>,
+    pub variable_bindings: HashMap<String, BindingId>,
+    pub native_bindings: HashMap<String, BindingId>,
     pub scope_type: ScopeType,
 }
 impl Scope {
     pub fn new(scope_type: ScopeType) -> Self {
         Self {
-            bindings: HashMap::new(),
+            variable_bindings: HashMap::new(),
+            native_bindings: HashMap::new(),
             scope_type,
         }
     }
@@ -93,7 +96,7 @@ impl Resolver {
                 let previous_scope_stack = self.scopes.clone();
                 self.scopes.clear();
                 let mut scope = Scope::new(ScopeType::Block);
-                scope.bindings.extend(args.iter_mut().map(|arg| {
+                scope.variable_bindings.extend(args.iter_mut().map(|arg| {
                     let binding_id = BindingId::new();
                     arg.binding_id = Some(binding_id);
                     (arg.name.clone(), binding_id)
@@ -112,16 +115,42 @@ impl Resolver {
                 }
                 Ok(())
             }
-            ExprKind::NativeFunction(name, _) => {
+            ExprKind::NativeFunction(name, binding_id, _) => {
                 self.scopes.push(Scope::new(ScopeType::Variable));
-                self.scopes.last_mut().unwrap().bindings.insert(name.clone(), BindingId::new());
+                let new_binding_id = BindingId::new();
+                self.scopes.last_mut().unwrap().native_bindings.insert(name.clone(), new_binding_id);
+                *binding_id = Some(new_binding_id);
+                Ok(())
+            }
+            ExprKind::Call(Call { name, binding_id, args, span }) => {
+                println!("{:?}", self.scopes);
+                *binding_id = if let Some(id) = self.resolve_native(name) {
+                    Some(id)
+                } else {
+                    return Err(PError::new(
+                        ErrorKind::UnresolvedNativeFunction,
+                        Span::new(span.start + 5, span.start + 5 + name.len()),
+                        format!("Unresolved native function: \"{}\"", name),
+                    ).into());
+                };
+                for expr in args.iter_mut() {
+                    self.resolve_expr(expr)?;
+                }
                 Ok(())
             }
         }
     }
+    pub fn resolve_native(&mut self, name: &String) -> Option<BindingId> {
+        for scope in self.scopes.iter().rev() {
+            if let Some(binding_id) = scope.native_bindings.get(name) {
+                return Some(*binding_id);
+            }
+        }
+        None
+    }
     pub fn resolve_variable(&mut self, var: &Variable) -> Option<BindingId> {
         for scope in self.scopes.iter().rev() {
-            if let Some(binding_id) = scope.bindings.get(&var.name) {
+            if let Some(binding_id) = scope.variable_bindings.get(&var.name) {
                 return Some(*binding_id);
             }
         }
@@ -129,13 +158,12 @@ impl Resolver {
     }
     pub fn resolve_or_create_variable(&mut self, var: &Variable) -> BindingId {
         if let Some(binding_id) = self.resolve_variable(var) {
-            println!("found binding id: {:?}", binding_id);
             binding_id
         } else {
             // Create a new binding
             let binding_id = BindingId::new();
             let mut new_scope = Scope::new(ScopeType::Variable);
-            new_scope.bindings.insert(var.name.clone(), binding_id);
+            new_scope.variable_bindings.insert(var.name.clone(), binding_id);
             self.scopes.push(new_scope);
             binding_id
         }

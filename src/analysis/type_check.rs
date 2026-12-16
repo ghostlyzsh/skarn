@@ -36,9 +36,11 @@ impl TypeChecker {
                     span: expr.span,
                 })
             }
-            ast::ExprKind::NativeFunction(name, args) => {
+            ast::ExprKind::NativeFunction(name, binding_id, args) => {
                 Ok(typed_ast::Expr {
-                    kind: typed_ast::ExprKind::NativeFunction(name.clone(), args.iter().map(|arg| arg.clone().into()).collect()),
+                    kind: typed_ast::ExprKind::NativeFunction(name.clone(), 
+                                                              binding_id.expect("Name resolution failed to provide binding id."), 
+                                                              args.iter().map(|arg| arg.clone().into()).collect()),
                     ty: Ty::Void,
                     span: expr.span,
                 })
@@ -70,6 +72,22 @@ impl TypeChecker {
             }
             ast::ExprKind::BinOp(op, lhs, rhs) => {
                 self.check_bin_op(expr, op, lhs, rhs)
+            }
+            ast::ExprKind::Call(ast::Call { name, args, span, binding_id }) => {
+                let mut typed_args = Vec::new();
+                for arg in args.iter() {
+                    typed_args.push(self.check_expr(arg)?);
+                }
+                Ok(typed_ast::Expr {
+                    kind: typed_ast::ExprKind::Call(typed_ast::Call {
+                        name: name.clone(),
+                        binding_id: binding_id.expect("Name resolution failed to provide binding id."),
+                        args: typed_args,
+                        span: *span,
+                    }),
+                    ty: Ty::Void,
+                    span: expr.span,
+                })
             }
         }
     }

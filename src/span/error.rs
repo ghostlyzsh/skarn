@@ -81,4 +81,5 @@ pub enum ErrorKind {
     // analysis error
     UnresolvedVariable,
     TypeMismatch,
+    UnresolvedNativeFunction,
 }

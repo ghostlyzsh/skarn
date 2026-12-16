@@ -29,12 +29,13 @@ pub enum ExprKind {
 
     Effect(String, Vec<EffectArg>, Block),
     EffectCall(String, Vec<Expr>),
-    NativeFunction(String, Vec<NativeFunctionArg>), // function name, argument names
+    NativeFunction(String, Option<BindingId>, Vec<NativeFunctionArg>),
     Set(Variable, Box<Expr>),
     If(Box<Expr>, Block, Option<Box<Expr>>),
     Block(Block),
 
     BinOp(BinOpKind, Box<Expr>, Box<Expr>),
+    Call(Call),
     Group(Box<Expr>),
 }
 #[derive(Debug, Clone, PartialEq)]
@@ -74,6 +75,13 @@ pub enum BinOpKind {
     Eq,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct Call {
+    pub name: String,
+    pub binding_id: Option<BindingId>,
+    pub args: Vec<Expr>,
+    pub span: Span,
+}
 #[derive(Debug, Clone, PartialEq)]
 pub struct NativeFunctionArg {
     pub name: String,

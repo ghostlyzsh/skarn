@@ -1,6 +1,6 @@
 use crate::lexer::{Token, TokenKind};
 use crate::lexer::TokenKind::*;
-use crate::parser::ast::{BinOpKind, Block, Effect, Expr, ExprKind, LitKind, NativeFunctionArg, Variable};
+use crate::parser::ast::{BinOpKind, Block, Call, Effect, Expr, ExprKind, LitKind, NativeFunctionArg, Variable};
 use anyhow::{Error, Result};
 use crate::analysis::typed_ast::CType;
 use crate::span::error::{ErrorKind, PError};
@@ -113,15 +113,6 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
             return Err(self.error(ExpectedNewline, expr.span, "Expected newline after expression"));
         }
         Ok(expr)
-    }
-    pub fn expr(&mut self) -> Result<Expr> {
-        if let Some(peek) = self.first() && let Ident(ident) = peek.kind {
-            match ident.as_str() {
-                "set" => return self.set_expr(),
-                _ => {}
-            }
-        }
-        self.equality()
     }
     pub fn effect(&mut self) -> Result<Expr> {
         // because top level effects are processed before this, we know the top level syntax is correct
@@ -238,7 +229,7 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
 
         Ok(Expr {
             span: Span::new(start_span.start, name_span.end),
-            kind: ExprKind::NativeFunction(name.clone(), args),
+            kind: ExprKind::NativeFunction(name.clone(), None, args),
         })
     }
     pub fn if_expr(&mut self) -> Result<Expr> {
@@ -370,6 +361,50 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
             span: Span::new(statements.first().map(|s| s.span.start).unwrap_or(self.current_pos),
                             statements.last().map(|s| s.span.end).unwrap_or(self.current_pos)),
             exprs: statements,
+        })
+    }
+
+    pub fn expr(&mut self) -> Result<Expr> {
+        if let Some(peek) = self.first() && let Ident(ident) = peek.kind {
+            match ident.as_str() {
+                "set" => return self.set_expr(),
+                "call" => return self.call_expr(),
+                _ => {}
+            }
+        }
+        self.equality()
+    }
+    pub fn call_expr(&mut self) -> Result<Expr> {
+        let Token { span: start_span, .. } = self.next().unwrap(); // consume 'call'
+        let Token { kind: Ident(name), span: name_span } = self.next().unwrap() else {
+            return Err(self.error(UnexpectedToken, Span::at(self.current_pos), "Expected function name after 'call'"));
+        };
+
+        let mut args = Vec::new();
+        loop {
+            if let Some(Token { kind, span }) = self.first() {
+                match kind {
+                    Newline => {
+                        break;
+                    }
+                    _ => {
+                        let expr = self.expr()?;
+                        args.push(expr);
+                    }
+                }
+            } else {
+                return Err(self.error(EarlyEof, Span::at(self.current_pos), "Unexpected end of input"));
+            }
+        }
+
+        Ok(Expr {
+            span: Span::new(start_span.start, args.last().map(|arg| arg.span.end).unwrap_or(name_span.end)),
+            kind: ExprKind::Call(Call {
+                name,
+                binding_id: None,
+                span: Span::new(start_span.start, args.last().map(|arg| arg.span.end).unwrap_or(name_span.end)),
+                args,
+            }),
         })
     }
     pub fn variable(&mut self, span_start: usize) -> Result<Variable> {

@@ -11,7 +11,7 @@ use llvm_sys::target::{LLVMCopyStringRepOfTargetData, LLVM_InitializeAllAsmParse
 use llvm_sys::target_machine::{LLVMCodeGenOptLevel, LLVMCodeModel, LLVMCreateTargetDataLayout, LLVMCreateTargetMachine, LLVMDisposeTargetMachine, LLVMGetDefaultTargetTriple, LLVMGetTargetFromTriple, LLVMRelocMode, LLVMTargetMachineRef};
 use crate::analysis::BindingId;
 use crate::analysis::ty::Ty;
-use crate::analysis::typed_ast::{BinOpKind, Block, CType, Expr, ExprKind, LitKind, NativeFunctionArg, Variable};
+use crate::analysis::typed_ast::{BinOpKind, Block, CType, Call, Expr, ExprKind, LitKind, NativeFunctionArg, Variable};
 use crate::parser::ast::EffectArg;
 
 /// AnyValue is essentially a tagged union.
@@ -49,8 +49,10 @@ impl AnyValue {
         };
         let value = unsafe {
             let c_string = std::ffi::CString::new(value.as_str()).expect("Failed to create CString");
-            let global_var = LLVMAddGlobal(context.module, LLVMPointerTypeInContext(context.context, 0), c".str".as_ptr());
-            LLVMSetInitializer(global_var, LLVMConstStringInContext2(context.context, c_string.as_ptr(), value.len(), LLVMBool::from(false)));
+            let global_var = LLVMAddGlobal(context.module, LLVMArrayType2(LLVMInt8TypeInContext(context.context), c_string.as_bytes().len() as u64), c".str".as_ptr());
+            LLVMSetInitializer(global_var, LLVMConstArray2(LLVMInt8TypeInContext(context.context),
+                                                           c_string.as_bytes().iter().map(|c| LLVMConstInt(LLVMInt8TypeInContext(context.context), *c as u64, 0)).collect::<Vec<_>>().as_mut_ptr(),
+                                                           value.len() as u64));
             LLVMSetGlobalConstant(global_var, LLVMBool::from(true));
             global_var
         };
@@ -269,8 +271,11 @@ pub fn match_expr(context: &mut CodegenContext, expr: &Expr) -> Result<AnyValue>
         ExprKind::EffectCall(name, args) => {
             effect_call(context, name, args)
         }
-        ExprKind::NativeFunction(name, args) => {
-            native_function(context, name, args)
+        ExprKind::NativeFunction(name, binding_id, args) => {
+            native_function(context, name, binding_id, args)
+        }
+        ExprKind::Call(call) => {
+            emit_call(context, expr, call)
         }
         _ => {
             Err(anyhow::anyhow!("Unimplemented expression"))
@@ -313,7 +318,7 @@ pub fn effect_call(context: &mut CodegenContext, name: &String, args: &Vec<Expr>
 
     Ok(AnyValue::new_void(context))
 } }
-pub fn native_function(context: &mut CodegenContext, name: &String, args: &Vec<NativeFunctionArg>) -> Result<AnyValue> { unsafe {
+pub fn native_function(context: &mut CodegenContext, name: &String, _binding_id: &BindingId, args: &Vec<NativeFunctionArg>) -> Result<AnyValue> { unsafe {
     let args = args.iter().map(|arg|
         (arg.name.clone(), match arg.ctype {
             CType::Int => LLVMInt32TypeInContext(context.context),
@@ -424,6 +429,17 @@ pub fn emit_variable(context: &mut CodegenContext, _expr: &Expr, variable: &Vari
     } else {
         Err(anyhow::anyhow!("Undefined variable: {}", variable.name))
     }
+} }
+
+pub fn emit_call(context: &mut CodegenContext, _expr: &Expr, call: &Call) -> Result<AnyValue> { unsafe {
+    let function = LLVMGetNamedFunction(context.module, (call.name.clone() + "\0").as_ptr() as *const i8);
+    let mut value_args = Vec::with_capacity(call.args.len());
+    for arg in &call.args {
+        let arg_val = match_expr(context, arg)?;
+        value_args.push(arg_val.value);
+    }
+    let value = LLVMBuildCall2(context.builder, LLVMGlobalGetValueType(function), function, value_args.as_mut_ptr(), value_args.len() as u32, c"".as_ptr());
+    Ok(AnyValue::new_void(context))
 } }
 pub fn bin_op(context: &mut CodegenContext, _expr: &Expr, kind: &BinOpKind, lhs: &Expr, rhs: &Expr) -> Result<AnyValue> { unsafe {
     let lhs_val = match_expr(context, lhs)?;
