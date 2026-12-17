@@ -1,6 +1,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 typedef struct {
     uint64_t type;
@@ -13,11 +14,23 @@ enum {
     TYPE_BOOL = 3,
 };
 
+double as_double(uint64_t value) {
+    double result;
+    _Static_assert(sizeof(uint64_t) == sizeof(double), "Size mismatch");
+    memcpy(&result, &value, sizeof(double));
+    return result;
+}
+uint64_t as_uint64(double value) {
+    uint64_t result;
+    _Static_assert(sizeof(uint64_t) == sizeof(double), "Size mismatch");
+    memcpy(&result, &value, sizeof(double));
+    return result;
+}
 AnyValue dynamic_add(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, uint64_t rhs_value) {
     if (lhs_type == rhs_type && lhs_type == TYPE_NUMBER) {
         AnyValue result;
         result.type = TYPE_NUMBER;
-        result.value = lhs_value + rhs_value;
+        result.value = as_uint64(as_double(lhs_value) + as_double(rhs_value));
         return result;
     }
     AnyValue result;
@@ -29,7 +42,7 @@ AnyValue dynamic_sub(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, u
     if (lhs_type == rhs_type && lhs_type == TYPE_NUMBER) {
         AnyValue result;
         result.type = TYPE_NUMBER;
-        result.value = lhs_value - rhs_value;
+        result.value = as_uint64(as_double(lhs_value) - as_double(rhs_value));
         return result;
     }
     AnyValue result;
@@ -41,7 +54,7 @@ AnyValue dynamic_mul(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, u
     if (lhs_type == rhs_type && lhs_type == TYPE_NUMBER) {
         AnyValue result;
         result.type = TYPE_NUMBER;
-        result.value = lhs_value * rhs_value;
+        result.value = as_uint64(as_double(lhs_value) * as_double(rhs_value));
         return result;
     }
     AnyValue result;
@@ -53,7 +66,7 @@ AnyValue dynamic_div(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, u
     if (lhs_type == rhs_type && lhs_type == TYPE_NUMBER) {
         AnyValue result;
         result.type = TYPE_NUMBER;
-        result.value = lhs_value / rhs_value;
+        result.value = as_uint64(as_double(lhs_value) / as_double(rhs_value));
         return result;
     }
     AnyValue result;
@@ -65,7 +78,7 @@ AnyValue dynamic_gt(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, ui
     if (lhs_type == rhs_type && lhs_type == TYPE_NUMBER) {
         AnyValue result;
         result.type = TYPE_BOOL;
-        result.value = lhs_value > rhs_value;
+        result.value = as_double(lhs_value) > as_double(rhs_value);
         return result;
     }
     AnyValue result;
@@ -77,7 +90,7 @@ AnyValue dynamic_lt(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, ui
     if (lhs_type == rhs_type && lhs_type == TYPE_NUMBER) {
         AnyValue result;
         result.type = TYPE_BOOL;
-        result.value = lhs_value < rhs_value;
+        result.value = as_double(lhs_value) < as_double(rhs_value);
         return result;
     }
     AnyValue result;
@@ -89,7 +102,7 @@ AnyValue dynamic_gteq(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, 
     if (lhs_type == rhs_type && lhs_type == TYPE_NUMBER) {
         AnyValue result;
         result.type = TYPE_BOOL;
-        result.value = lhs_value >= rhs_value;
+        result.value = as_double(lhs_value) >= as_double(rhs_value);
         return result;
     }
     AnyValue result;
@@ -101,7 +114,7 @@ AnyValue dynamic_lteq(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, 
     if (lhs_type == rhs_type && lhs_type == TYPE_NUMBER) {
         AnyValue result;
         result.type = TYPE_BOOL;
-        result.value = lhs_value <= rhs_value;
+        result.value = as_double(lhs_value) <= as_double(rhs_value);
         return result;
     }
     AnyValue result;

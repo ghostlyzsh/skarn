@@ -1,7 +1,10 @@
 use std::fmt::Display;
 use std::ops::{Deref, DerefMut};
+use llvm_sys::core::{LLVMDoubleTypeInContext, LLVMFloatTypeInContext, LLVMInt1TypeInContext, LLVMInt64TypeInContext, LLVMPointerTypeInContext};
+use llvm_sys::prelude::LLVMTypeRef;
 use crate::analysis::BindingId;
 use crate::analysis::ty::Ty;
+use crate::codegen::CodegenContext;
 use crate::parser::ast;
 use crate::span::Span;
 
@@ -109,7 +112,7 @@ impl Display for BinOpKind {
 pub struct Call {
     pub name: String,
     pub binding_id: BindingId,
-    pub args: Vec<Expr>,
+    pub args: Vec<(Expr, CType)>,
     pub span: Span,
 }
 #[derive(Debug, Clone, PartialEq)]
@@ -127,7 +130,7 @@ impl From<ast::NativeFunctionArg> for NativeFunctionArg {
         }
     }
 }
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CType {
     Int,
     Float,
@@ -146,6 +149,15 @@ impl CType {
             _ => None,
         }
     }
+    pub unsafe fn as_llvm_type(&self, context: &mut CodegenContext) -> LLVMTypeRef { unsafe {
+        match self {
+            CType::Int => LLVMInt64TypeInContext(context.context),
+            CType::Float => LLVMFloatTypeInContext(context.context),
+            CType::Double => LLVMDoubleTypeInContext(context.context),
+            CType::CString => LLVMPointerTypeInContext(context.context, 0),
+            CType::Bool => LLVMInt1TypeInContext(context.context),
+        }
+    } }
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct Variable {

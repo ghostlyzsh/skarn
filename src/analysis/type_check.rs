@@ -76,8 +76,8 @@ impl TypeChecker {
             }
             ast::ExprKind::Call(ast::Call { name, args, span, binding_id }) => {
                 let mut typed_args = Vec::new();
-                for arg in args.iter() {
-                    typed_args.push(self.check_expr(arg)?);
+                for (arg, ctype) in args.iter() {
+                    typed_args.push((self.check_expr(arg)?, *ctype));
                 }
                 Ok(typed_ast::Expr {
                     kind: typed_ast::ExprKind::Call(typed_ast::Call {

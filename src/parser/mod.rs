@@ -358,7 +358,7 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
             }
         } else if self.is_eof() {
             return Err(self.error(EarlyEof, Span::at(self.current_pos), "Unexpected end of input"));
-        }  else {
+        } else {
             return Err(self.error(Confused, Span::at(self.current_pos), "Something went wrong"));
         };
         self.next();
@@ -421,7 +421,20 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
                     }
                     _ => {
                         let expr = self.expr()?;
-                        args.push(expr);
+
+                        let ctype = if let Some(Token { kind, .. }) = self.first() && kind == Colon {
+                            self.next(); // consume ':'
+                            if let Some(Token { kind, span }) = self.first() && let Ident(ctype) = kind {
+                                let ctype = CType::from_str(&ctype).ok_or_else(|| self.error(UnexpectedToken, span, "Unknown C type"))?;
+                                self.next(); // consume type identifier
+                                ctype
+                            } else {
+                                return Err(self.error(UnexpectedToken, Span::at(self.current_pos), "Expected argument name after colon"));
+                            }
+                        } else {
+                            return Err(self.error(UnexpectedToken, Span::at(self.current_pos), "Expected colon after argument"));
+                        };
+                        args.push((expr, ctype));
                     }
                 }
             } else {
@@ -430,11 +443,11 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
         }
 
         Ok(Expr {
-            span: Span::new(start_span.start, args.last().map(|arg| arg.span.end).unwrap_or(name_span.end)),
+            span: Span::new(start_span.start, args.last().map(|(arg, _)| arg.span.end).unwrap_or(name_span.end)),
             kind: ExprKind::Call(Call {
                 name,
                 binding_id: None,
-                span: Span::new(start_span.start, args.last().map(|arg| arg.span.end).unwrap_or(name_span.end)),
+                span: Span::new(start_span.start, args.last().map(|(arg, _)| arg.span.end).unwrap_or(name_span.end)),
                 args,
             }),
         })

@@ -134,7 +134,7 @@ impl Resolver {
                         format!("Unresolved native function: \"{}\"", name),
                     ).into());
                 };
-                for expr in args.iter_mut() {
+                for (expr, _) in args.iter_mut() {
                     self.resolve_expr(expr)?;
                 }
                 Ok(())

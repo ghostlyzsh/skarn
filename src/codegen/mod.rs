@@ -483,15 +483,11 @@ pub fn emit_call(context: &mut CodegenContext, _expr: &Expr, call: &Call) -> Res
     forget(param_types);
     LLVMGetParamTypes(function_type, ptr);
 
-    for (i, arg) in call.args.iter().enumerate() {
-        if i >= param_count as usize {
-            let arg_val = match_expr(context, arg)?;
-            value_args.push(arg_val.value);
-        } else {
-            let arg_val = match_expr(context, arg)?;
-            let arg_val = cast_value(context, arg_val, *ptr.offset(i as isize).as_ref().unwrap())?;
-            value_args.push(arg_val.value);
-        }
+    for (arg, ctype) in &call.args {
+        let arg_val = match_expr(context, arg)?;
+        let param_type = ctype.as_llvm_type(context);
+        let arg_val = cast_value(context, arg_val, param_type)?;
+        value_args.push(arg_val.value);
     }
     let value = LLVMBuildCall2(context.builder, LLVMGlobalGetValueType(function), function, value_args.as_mut_ptr(), value_args.len() as u32, c"".as_ptr());
     Ok(AnyValue::new_void(context))

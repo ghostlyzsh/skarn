@@ -79,7 +79,7 @@ pub enum BinOpKind {
 pub struct Call {
     pub name: String,
     pub binding_id: Option<BindingId>,
-    pub args: Vec<Expr>,
+    pub args: Vec<(Expr, CType)>,
     pub span: Span,
 }
 #[derive(Debug, Clone, PartialEq)]
