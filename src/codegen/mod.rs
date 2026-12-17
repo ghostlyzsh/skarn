@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::ffi::c_char;
+use std::mem::forget;
 use llvm_sys::core::*;
 use llvm_sys::prelude::*;
 use crate::span::SourceFile;
@@ -54,7 +55,7 @@ impl AnyValue {
                                                            c_string.as_bytes().iter().map(|c| LLVMConstInt(LLVMInt8TypeInContext(context.context), *c as u64, 0)).collect::<Vec<_>>().as_mut_ptr(),
                                                            value.len() as u64));
             LLVMSetGlobalConstant(global_var, LLVMBool::from(true));
-            global_var
+            LLVMConstPointerCast(global_var, context.value_type)
         };
         Self { type_id: text_id, value }
     }
@@ -227,6 +228,41 @@ pub fn emit_runtime_call(context: &mut CodegenContext, func: RuntimeFunction, ar
     let result = LLVMBuildExtractValue(context.builder, llvm_func, 1, c"".as_ptr());
     Ok(AnyValue { type_id, value: result })
 } }
+pub fn cast_value(context: &mut CodegenContext, value: AnyValue, target_llvm_type: LLVMTypeRef) -> Result<AnyValue> { unsafe {
+    LLVMDumpValue(value.type_id);
+    //LLVMDumpType(target_llvm_type);
+    println!("\n");
+    if value.type_id == LLVMConstInt(context.type_id_type, 2, 0) && target_llvm_type == LLVMPointerTypeInContext(context.context, 0) {
+        return Ok(AnyValue { type_id: value.type_id, value: LLVMConstIntToPtr(value.value, target_llvm_type) });
+    }
+
+    let function = LLVMGetBasicBlockParent(LLVMGetInsertBlock(context.builder));
+    let str_bb = LLVMAppendBasicBlockInContext(context.context, function, c"cast_str".as_ptr());
+    let other_bb = LLVMCreateBasicBlockInContext(context.context, c"cast_other".as_ptr());
+    let after_bb = LLVMCreateBasicBlockInContext(context.context, c"after".as_ptr());
+
+    let is_str = LLVMBuildICmp(context.builder, LLVMIntPredicate::LLVMIntEQ, value.type_id, LLVMConstInt(context.type_id_type, 2, 0), c"is_str".as_ptr());
+    LLVMBuildCondBr(context.builder, is_str, str_bb, other_bb);
+
+    LLVMPositionBuilderAtEnd(context.builder, str_bb);
+    let str_cast = LLVMBuildCast(context.builder, LLVMGetCastOpcode(value.value, 0, target_llvm_type, 0),
+                                 value.value, target_llvm_type, c"cast_str".as_ptr());
+    LLVMBuildBr(context.builder, after_bb);
+    let str_bb = LLVMGetInsertBlock(context.builder);
+
+    LLVMAppendExistingBasicBlock(function, other_bb);
+    LLVMPositionBuilderAtEnd(context.builder, other_bb);
+    let other_cast = LLVMBuildBitCast(context.builder, value.value, target_llvm_type, c"cast_other".as_ptr());
+    LLVMBuildBr(context.builder, after_bb);
+    let other_bb = LLVMGetInsertBlock(context.builder);
+
+    LLVMAppendExistingBasicBlock(function, after_bb);
+    LLVMPositionBuilderAtEnd(context.builder, after_bb);
+    let phi = LLVMBuildPhi(context.builder, target_llvm_type, c"cast_phi".as_ptr());
+    LLVMAddIncoming(phi, [str_cast, other_cast].as_mut_ptr(), [str_bb, other_bb].as_mut_ptr(), 2);
+
+    Ok(AnyValue { type_id: value.type_id, value: phi })
+} }
 
 // &CodegenContext reference is necessary to prevent double frees
 pub fn start_codegen(context: &mut CodegenContext, exprs: Vec<Expr>) -> Result<LLVMValueRef> { unsafe {
@@ -294,10 +330,14 @@ pub fn effect_decl(context: &mut CodegenContext, name: &String, args: &Vec<Effec
         function_type);
     let bb = LLVMAppendBasicBlockInContext(context.context, function, c"entry".as_ptr());
 
-    for arg in args {
-        context.named_values.insert(arg.binding_id.unwrap(), (arg.name.clone(), AnyValue::new(LLVMGetParam(function, 0), LLVMGetParam(function, 1))));
-    }
     LLVMPositionBuilderAtEnd(context.builder, bb);
+    for arg in args {
+        let type_alloca = LLVMBuildAlloca(context.builder, context.type_id_type, (arg.name.clone() + ".type\0").as_ptr() as *const i8);
+        LLVMBuildStore(context.builder, LLVMGetParam(function, 0), type_alloca);
+        let value_alloca = LLVMBuildAlloca(context.builder, context.value_type, (arg.name.clone() + ".value\0").as_ptr() as *const i8);
+        LLVMBuildStore(context.builder, LLVMGetParam(function, 1), value_alloca);
+        context.named_values.insert(arg.binding_id.unwrap(), (arg.name.clone(), AnyValue::new(type_alloca, value_alloca)));
+    }
     emit_block(context, block)?;
     LLVMBuildRetVoid(context.builder);
     LLVMPositionBuilderAtEnd(context.builder, orig_bb);
@@ -321,8 +361,9 @@ pub fn effect_call(context: &mut CodegenContext, name: &String, args: &Vec<Expr>
 pub fn native_function(context: &mut CodegenContext, name: &String, _binding_id: &BindingId, args: &Vec<NativeFunctionArg>) -> Result<AnyValue> { unsafe {
     let args = args.iter().map(|arg|
         (arg.name.clone(), match arg.ctype {
-            CType::Int => LLVMInt32TypeInContext(context.context),
+            CType::Int => LLVMInt64TypeInContext(context.context),
             CType::Float => LLVMFloatTypeInContext(context.context),
+            CType::Double => LLVMDoubleTypeInContext(context.context),
             CType::CString => LLVMPointerTypeInContext(context.context, 0),
             CType::Bool => LLVMInt1TypeInContext(context.context),
         })).collect::<Vec<_>>();
@@ -433,9 +474,18 @@ pub fn emit_variable(context: &mut CodegenContext, _expr: &Expr, variable: &Vari
 
 pub fn emit_call(context: &mut CodegenContext, _expr: &Expr, call: &Call) -> Result<AnyValue> { unsafe {
     let function = LLVMGetNamedFunction(context.module, (call.name.clone() + "\0").as_ptr() as *const i8);
+    let function_type = LLVMGlobalGetValueType(function);
     let mut value_args = Vec::with_capacity(call.args.len());
-    for arg in &call.args {
+
+    let param_count = LLVMCountParamTypes(function_type);
+    let mut param_types = Vec::with_capacity(param_count as usize);
+    let ptr = param_types.as_mut_ptr();
+    forget(param_types);
+    LLVMGetParamTypes(function_type, ptr);
+
+    for (i, arg) in call.args.iter().enumerate() {
         let arg_val = match_expr(context, arg)?;
+        let arg_val = cast_value(context, arg_val, *ptr.offset(i as isize).as_ref().unwrap())?;
         value_args.push(arg_val.value);
     }
     let value = LLVMBuildCall2(context.builder, LLVMGlobalGetValueType(function), function, value_args.as_mut_ptr(), value_args.len() as u32, c"".as_ptr());

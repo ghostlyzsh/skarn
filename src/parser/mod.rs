@@ -201,6 +201,23 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
                             span,
                         });
                         self.next(); // consume identifier
+                        if let Some(Token { kind, .. }) = self.first() && kind == Colon {
+                            self.next(); // consume ':'
+                            if let Some(Token { kind, span }) = self.first() {
+                                match kind {
+                                    Ident(ctype) => {
+                                        let ctype = CType::from_str(&ctype).ok_or_else(|| self.error(UnexpectedToken, span, "Unknown C type"))?;
+                                        args.last_mut().unwrap().ctype = ctype;
+                                        self.next(); // consume type identifier
+                                    }
+                                    _ => {
+                                        return Err(self.error(UnexpectedToken, span, "Expected C type after ':'"));
+                                    }
+                                }
+                            } else {
+                                return Err(self.error(EarlyEof, Span::at(self.current_pos), "Expected C type after ':'"));
+                            }
+                        }
                     }
                     Comma => {
                         self.next(); // consume ','

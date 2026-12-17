@@ -131,8 +131,21 @@ impl From<ast::NativeFunctionArg> for NativeFunctionArg {
 pub enum CType {
     Int,
     Float,
+    Double,
     CString,
     Bool,
+}
+impl CType {
+    pub fn from_str(s: &str) -> Option<Self> {
+        match s {
+            "int" => Some(CType::Int),
+            "float" => Some(CType::Float),
+            "double" => Some(CType::Double),
+            "cstring" => Some(CType::CString),
+            "bool" => Some(CType::Bool),
+            _ => None,
+        }
+    }
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct Variable {
