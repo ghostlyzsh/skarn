@@ -89,6 +89,8 @@ fn main() -> Result<()> {
     if did_error {
         return Ok(());
     }
+    println!("Finished parsing");
+
     let mut resolver = Resolver::new();
     for expr in exprs.iter_mut() {
         if let Err(e) = resolver.resolve_expr(expr) {
@@ -105,6 +107,8 @@ fn main() -> Result<()> {
     if did_error {
         return Ok(());
     }
+    println!("Finished resolving");
+
     let mut type_checker = analysis::type_check::TypeChecker {};
     let typed_exprs = exprs.iter_mut().filter_map(|expr| {
         match type_checker.check_expr(expr) {

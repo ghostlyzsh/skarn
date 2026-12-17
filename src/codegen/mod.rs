@@ -229,11 +229,9 @@ pub fn emit_runtime_call(context: &mut CodegenContext, func: RuntimeFunction, ar
     Ok(AnyValue { type_id, value: result })
 } }
 pub fn cast_value(context: &mut CodegenContext, value: AnyValue, target_llvm_type: LLVMTypeRef) -> Result<AnyValue> { unsafe {
-    LLVMDumpValue(value.type_id);
-    //LLVMDumpType(target_llvm_type);
-    println!("\n");
-    if value.type_id == LLVMConstInt(context.type_id_type, 2, 0) && target_llvm_type == LLVMPointerTypeInContext(context.context, 0) {
-        return Ok(AnyValue { type_id: value.type_id, value: LLVMConstIntToPtr(value.value, target_llvm_type) });
+    if target_llvm_type == LLVMPointerTypeInContext(context.context, 0) {
+        let value_value = LLVMBuildIntToPtr(context.builder, value.value, target_llvm_type, c"cast_to_ptr".as_ptr());
+        return Ok(AnyValue { type_id: value.type_id, value: value_value, });
     }
 
     let function = LLVMGetBasicBlockParent(LLVMGetInsertBlock(context.builder));
