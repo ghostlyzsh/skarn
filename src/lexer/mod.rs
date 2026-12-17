@@ -25,6 +25,7 @@ pub enum TokenKind {
     NumberDot,
 
     Comma, // ,
+    Ellipsis, // ...
     OpenParen, // (
     CloseParen, // )
     OpenBrace, // {
@@ -122,6 +123,17 @@ impl<'a> Cursor<'a> {
     pub fn first(&mut self) -> char {
         self.chars.clone().next().unwrap_or(EOF_CHAR)
     }
+    pub fn second(&mut self) -> char {
+        let mut chars = self.chars.clone();
+        chars.next();
+        chars.next().unwrap_or(EOF_CHAR)
+    }
+    pub fn third(&mut self) -> char {
+        let mut chars = self.chars.clone();
+        chars.next();
+        chars.next();
+        chars.next().unwrap_or(EOF_CHAR)
+    }
 
     pub fn bump(&mut self) -> Option<char> {
         self.position_counter += 1;
@@ -168,6 +180,15 @@ impl<'a> Cursor<'a> {
                 Newline
             },
             ',' => Comma,
+            '.' => {
+                if self.first() == '.' && self.second() == '.' {
+                    self.bump();
+                    self.bump();
+                    Ellipsis
+                } else {
+                    Unknown
+                }
+            },
             '+' => Plus,
             '*' => Star,
             '/' => Slash,

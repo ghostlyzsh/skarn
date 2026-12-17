@@ -191,6 +191,7 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
         self.next(); // consume '('
 
         let mut args = Vec::new();
+        let mut is_variadic = false;
         loop {
             if let Some(Token { kind, span }) = self.first() {
                 match kind {
@@ -217,6 +218,20 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
                             } else {
                                 return Err(self.error(EarlyEof, Span::at(self.current_pos), "Expected C type after ':'"));
                             }
+                        }
+                    }
+                    Ellipsis => {
+                        self.next();
+                        if let Some(Token { kind, span }) = self.first() {
+                            if kind == CloseParen {
+                                self.next(); // consume ')'
+                                is_variadic = true;
+                                break;
+                            } else {
+                                return Err(self.error(UnexpectedToken, span, "Expected closing parenthesis \')\' after \'...\'"));
+                            }
+                        } else {
+                            return Err(self.error(EarlyEof, Span::at(self.current_pos), "Expected closing parenthesis \')\' after \'...\'"));
                         }
                     }
                     Comma => {
@@ -246,7 +261,7 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
 
         Ok(Expr {
             span: Span::new(start_span.start, name_span.end),
-            kind: ExprKind::NativeFunction(name.clone(), None, args),
+            kind: ExprKind::NativeFunction(name.clone(), None, args, is_variadic),
         })
     }
     pub fn if_expr(&mut self) -> Result<Expr> {

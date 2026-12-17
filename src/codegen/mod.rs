@@ -307,8 +307,8 @@ pub fn match_expr(context: &mut CodegenContext, expr: &Expr) -> Result<AnyValue>
         ExprKind::EffectCall(name, args) => {
             effect_call(context, name, args)
         }
-        ExprKind::NativeFunction(name, binding_id, args) => {
-            native_function(context, name, binding_id, args)
+        ExprKind::NativeFunction(name, binding_id, args, is_variadic) => {
+            native_function(context, name, binding_id, args, *is_variadic)
         }
         ExprKind::Call(call) => {
             emit_call(context, expr, call)
@@ -358,7 +358,7 @@ pub fn effect_call(context: &mut CodegenContext, name: &String, args: &Vec<Expr>
 
     Ok(AnyValue::new_void(context))
 } }
-pub fn native_function(context: &mut CodegenContext, name: &String, _binding_id: &BindingId, args: &Vec<NativeFunctionArg>) -> Result<AnyValue> { unsafe {
+pub fn native_function(context: &mut CodegenContext, name: &String, _binding_id: &BindingId, args: &Vec<NativeFunctionArg>, is_variadic: bool) -> Result<AnyValue> { unsafe {
     let args = args.iter().map(|arg|
         (arg.name.clone(), match arg.ctype {
             CType::Int => LLVMInt64TypeInContext(context.context),
@@ -369,7 +369,7 @@ pub fn native_function(context: &mut CodegenContext, name: &String, _binding_id:
         })).collect::<Vec<_>>();
     let (_, arg_types): (Vec<_>, Vec<_>) = args.into_iter().unzip();
     let function_type = LLVMFunctionType(LLVMVoidTypeInContext(context.context),
-                                         arg_types.as_ptr() as *mut LLVMTypeRef, arg_types.len() as u32, LLVMBool::from(false));
+                                         arg_types.as_ptr() as *mut LLVMTypeRef, arg_types.len() as u32, LLVMBool::from(is_variadic));
     let function = LLVMAddFunction(context.module, (name.clone() + "\0").as_ptr() as *const i8,
         function_type);
 
@@ -484,9 +484,14 @@ pub fn emit_call(context: &mut CodegenContext, _expr: &Expr, call: &Call) -> Res
     LLVMGetParamTypes(function_type, ptr);
 
     for (i, arg) in call.args.iter().enumerate() {
-        let arg_val = match_expr(context, arg)?;
-        let arg_val = cast_value(context, arg_val, *ptr.offset(i as isize).as_ref().unwrap())?;
-        value_args.push(arg_val.value);
+        if i >= param_count as usize {
+            let arg_val = match_expr(context, arg)?;
+            value_args.push(arg_val.value);
+        } else {
+            let arg_val = match_expr(context, arg)?;
+            let arg_val = cast_value(context, arg_val, *ptr.offset(i as isize).as_ref().unwrap())?;
+            value_args.push(arg_val.value);
+        }
     }
     let value = LLVMBuildCall2(context.builder, LLVMGlobalGetValueType(function), function, value_args.as_mut_ptr(), value_args.len() as u32, c"".as_ptr());
     Ok(AnyValue::new_void(context))

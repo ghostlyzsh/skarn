@@ -19,7 +19,7 @@ pub enum ExprKind {
 
     Effect(String, Vec<ast::EffectArg>, Block),
     EffectCall(String, Vec<Expr>),
-    NativeFunction(String, BindingId, Vec<NativeFunctionArg>), // function name, argument names
+    NativeFunction(String, BindingId, Vec<NativeFunctionArg>, bool), // function name, argument names, is variadic
     Set(Variable, Box<Expr>),
     If(Box<Expr>, Block, Option<Box<Expr>>),
     Block(Block),

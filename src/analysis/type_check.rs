@@ -36,11 +36,12 @@ impl TypeChecker {
                     span: expr.span,
                 })
             }
-            ast::ExprKind::NativeFunction(name, binding_id, args) => {
+            ast::ExprKind::NativeFunction(name, binding_id, args, is_variadic) => {
                 Ok(typed_ast::Expr {
                     kind: typed_ast::ExprKind::NativeFunction(name.clone(), 
                                                               binding_id.expect("Name resolution failed to provide binding id."), 
-                                                              args.iter().map(|arg| arg.clone().into()).collect()),
+                                                              args.iter().map(|arg| arg.clone().into()).collect(),
+                                                              *is_variadic),
                     ty: Ty::Void,
                     span: expr.span,
                 })

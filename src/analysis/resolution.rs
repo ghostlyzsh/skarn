@@ -116,7 +116,7 @@ impl Resolver {
                 }
                 Ok(())
             }
-            ExprKind::NativeFunction(name, binding_id, _) => {
+            ExprKind::NativeFunction(name, binding_id, _, _) => {
                 self.scopes.push(Scope::new(ScopeType::NativeFunction));
                 let new_binding_id = BindingId::new();
                 self.scopes.last_mut().unwrap().native_bindings.insert(name.clone(), new_binding_id);
