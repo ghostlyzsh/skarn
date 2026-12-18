@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use crate::parser::ast::{Call, Expr, ExprKind, Variable};
 use anyhow::Result;
 use crate::analysis::BindingId;
+use crate::analysis::typed_ast::CType;
 use crate::span::error::{ErrorKind, PError};
 use crate::span::Span;
 
@@ -16,7 +17,7 @@ pub enum ScopeType {
 pub struct Scope {
     /// map of variable name to binding ID
     pub variable_bindings: HashMap<String, BindingId>,
-    pub native_bindings: HashMap<String, BindingId>,
+    pub native_bindings: HashMap<String, (BindingId, CType)>,
     pub scope_type: ScopeType,
 }
 impl Scope {
@@ -116,17 +117,17 @@ impl Resolver {
                 }
                 Ok(())
             }
-            ExprKind::NativeFunction(name, binding_id, _, _) => {
+            ExprKind::NativeFunction(name, binding_id, _, _, return_type) => {
                 self.scopes.push(Scope::new(ScopeType::NativeFunction));
                 let new_binding_id = BindingId::new();
-                self.scopes.last_mut().unwrap().native_bindings.insert(name.clone(), new_binding_id);
+                self.scopes.last_mut().unwrap().native_bindings.insert(name.clone(), (new_binding_id, *return_type));
                 *binding_id = Some(new_binding_id);
                 Ok(())
             }
-            ExprKind::Call(Call { name, binding_id, args, span }) => {
+            ExprKind::Call(Call { name, binding_id, args, span, return_type }) => {
                 println!("{:?}", self.scopes);
-                *binding_id = if let Some(id) = self.resolve_native(name) {
-                    Some(id)
+                (*binding_id, *return_type) = if let Some((id, ctype)) = self.resolve_native(name) {
+                    (Some(id), Some(ctype))
                 } else {
                     return Err(PError::new(
                         ErrorKind::UnresolvedNativeFunction,
@@ -141,7 +142,7 @@ impl Resolver {
             }
         }
     }
-    pub fn resolve_native(&mut self, name: &String) -> Option<BindingId> {
+    pub fn resolve_native(&mut self, name: &String) -> Option<(BindingId, CType)> {
         for scope in self.scopes.iter().rev() {
             if let Some(binding_id) = scope.native_bindings.get(name) {
                 return Some(*binding_id);

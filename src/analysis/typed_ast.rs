@@ -1,6 +1,6 @@
 use std::fmt::Display;
 use std::ops::{Deref, DerefMut};
-use llvm_sys::core::{LLVMDoubleTypeInContext, LLVMFloatTypeInContext, LLVMInt1TypeInContext, LLVMInt64TypeInContext, LLVMPointerTypeInContext};
+use llvm_sys::core::{LLVMDoubleTypeInContext, LLVMFloatTypeInContext, LLVMInt1TypeInContext, LLVMInt64TypeInContext, LLVMPointerTypeInContext, LLVMVoidTypeInContext};
 use llvm_sys::prelude::LLVMTypeRef;
 use crate::analysis::BindingId;
 use crate::analysis::ty::Ty;
@@ -22,7 +22,7 @@ pub enum ExprKind {
 
     Effect(String, Vec<ast::EffectArg>, Block),
     EffectCall(String, Vec<Expr>),
-    NativeFunction(String, BindingId, Vec<NativeFunctionArg>, bool), // function name, argument names, is variadic
+    NativeFunction(String, BindingId, Vec<NativeFunctionArg>, bool, CType), // function name, argument names, is variadic
     Set(Variable, Box<Expr>),
     If(Box<Expr>, Block, Option<Box<Expr>>),
     Block(Block),
@@ -113,6 +113,7 @@ pub struct Call {
     pub name: String,
     pub binding_id: BindingId,
     pub args: Vec<(Expr, CType)>,
+    pub return_type: CType,
     pub span: Span,
 }
 #[derive(Debug, Clone, PartialEq)]
@@ -130,8 +131,9 @@ impl From<ast::NativeFunctionArg> for NativeFunctionArg {
         }
     }
 }
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CType {
+    Void,
     Int,
     Float,
     Double,
@@ -141,6 +143,7 @@ pub enum CType {
 impl CType {
     pub fn from_str(s: &str) -> Option<Self> {
         match s {
+            "void" => Some(CType::Void),
             "int" => Some(CType::Int),
             "float" => Some(CType::Float),
             "double" => Some(CType::Double),
@@ -151,6 +154,7 @@ impl CType {
     }
     pub unsafe fn as_llvm_type(&self, context: &mut CodegenContext) -> LLVMTypeRef { unsafe {
         match self {
+            CType::Void => LLVMVoidTypeInContext(context.context),
             CType::Int => LLVMInt64TypeInContext(context.context),
             CType::Float => LLVMFloatTypeInContext(context.context),
             CType::Double => LLVMDoubleTypeInContext(context.context),

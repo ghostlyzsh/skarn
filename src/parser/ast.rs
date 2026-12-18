@@ -29,7 +29,7 @@ pub enum ExprKind {
 
     Effect(String, Vec<EffectArg>, Block),
     EffectCall(String, Vec<Expr>),
-    NativeFunction(String, Option<BindingId>, Vec<NativeFunctionArg>, bool), // bool: is variadic
+    NativeFunction(String, Option<BindingId>, Vec<NativeFunctionArg>, bool, CType), // bool: is variadic
     Set(Variable, Box<Expr>),
     If(Box<Expr>, Block, Option<Box<Expr>>),
     Block(Block),
@@ -80,6 +80,7 @@ pub struct Call {
     pub name: String,
     pub binding_id: Option<BindingId>,
     pub args: Vec<(Expr, CType)>,
+    pub return_type: Option<CType>,
     pub span: Span,
 }
 #[derive(Debug, Clone, PartialEq)]

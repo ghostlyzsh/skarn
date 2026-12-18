@@ -68,6 +68,35 @@ impl AnyValue {
         };
         Self { type_id: bool_id, value }
     }
+    pub fn new_from_value(context: &mut CodegenContext, ctype: CType, value: LLVMValueRef) -> Self { unsafe {
+        match ctype {
+            CType::Void => {
+                Self::new(LLVMConstInt(LLVMInt64TypeInContext(context.context), 0, LLVMBool::from(false)),
+                    LLVMConstNull(context.get_type(Ty::Void)))
+            }
+            CType::Int => {
+                Self::new(LLVMConstInt(LLVMInt64TypeInContext(context.context), 1, LLVMBool::from(false)),
+                    LLVMBuildBitCast(context.builder, value, context.value_type, c"cast_int".as_ptr()))
+            }
+            CType::Float => {
+                Self::new(LLVMConstInt(LLVMInt64TypeInContext(context.context), 1, LLVMBool::from(false)),
+                    LLVMBuildBitCast(context.builder, value, context.value_type, c"cast_float".as_ptr()))
+            }
+            CType::Double => {
+                Self::new(LLVMConstInt(LLVMInt64TypeInContext(context.context), 1, LLVMBool::from(false)),
+                    LLVMBuildBitCast(context.builder, value, context.value_type, c"cast_double".as_ptr()))
+            }
+            CType::CString => {
+                Self::new(LLVMConstInt(LLVMInt64TypeInContext(context.context), 2, LLVMBool::from(false)),
+                    LLVMBuildPtrToInt(context.builder, value, context.value_type, c"cast_cstring".as_ptr()))
+            }
+            CType::Bool => {
+                Self::new(LLVMConstInt(LLVMInt64TypeInContext(context.context), 3, LLVMBool::from(false)),
+                    LLVMBuildCast(context.builder, LLVMGetCastOpcode(value, 0, context.value_type, 0),
+                                  value, context.value_type, c"cast_bool".as_ptr()))
+            }
+        }
+    } }
     pub fn as_llvm(&self, context: &CodegenContext) -> LLVMValueRef {
         unsafe {
             let any_struct = LLVMConstStructInContext(context.context, [self.type_id, self.value].as_mut_ptr(), 2, LLVMBool::from(false));
@@ -305,8 +334,8 @@ pub fn match_expr(context: &mut CodegenContext, expr: &Expr) -> Result<AnyValue>
         ExprKind::EffectCall(name, args) => {
             effect_call(context, name, args)
         }
-        ExprKind::NativeFunction(name, binding_id, args, is_variadic) => {
-            native_function(context, name, binding_id, args, *is_variadic)
+        ExprKind::NativeFunction(name, binding_id, args, is_variadic, return_type) => {
+            native_function(context, name, binding_id, args, *is_variadic, *return_type)
         }
         ExprKind::Call(call) => {
             emit_call(context, expr, call)
@@ -356,18 +385,13 @@ pub fn effect_call(context: &mut CodegenContext, name: &String, args: &Vec<Expr>
 
     Ok(AnyValue::new_void(context))
 } }
-pub fn native_function(context: &mut CodegenContext, name: &String, _binding_id: &BindingId, args: &Vec<NativeFunctionArg>, is_variadic: bool) -> Result<AnyValue> { unsafe {
+pub fn native_function(context: &mut CodegenContext, name: &String, _binding_id: &BindingId, args: &Vec<NativeFunctionArg>, is_variadic: bool, return_type: CType) -> Result<AnyValue> { unsafe {
     let args = args.iter().map(|arg|
-        (arg.name.clone(), match arg.ctype {
-            CType::Int => LLVMInt64TypeInContext(context.context),
-            CType::Float => LLVMFloatTypeInContext(context.context),
-            CType::Double => LLVMDoubleTypeInContext(context.context),
-            CType::CString => LLVMPointerTypeInContext(context.context, 0),
-            CType::Bool => LLVMInt1TypeInContext(context.context),
-        })).collect::<Vec<_>>();
+        (arg.name.clone(), arg.ctype.as_llvm_type(context))).collect::<Vec<_>>();
     let (_, arg_types): (Vec<_>, Vec<_>) = args.into_iter().unzip();
-    let function_type = LLVMFunctionType(LLVMVoidTypeInContext(context.context),
-                                         arg_types.as_ptr() as *mut LLVMTypeRef, arg_types.len() as u32, LLVMBool::from(is_variadic));
+    let function_type = LLVMFunctionType(return_type.as_llvm_type(context),
+                                         arg_types.as_ptr() as *mut LLVMTypeRef, arg_types.len() as u32,
+                                         LLVMBool::from(is_variadic));
     let function = LLVMAddFunction(context.module, (name.clone() + "\0").as_ptr() as *const i8,
         function_type);
 
@@ -488,7 +512,8 @@ pub fn emit_call(context: &mut CodegenContext, _expr: &Expr, call: &Call) -> Res
         value_args.push(arg_val.value);
     }
     let value = LLVMBuildCall2(context.builder, LLVMGlobalGetValueType(function), function, value_args.as_mut_ptr(), value_args.len() as u32, c"".as_ptr());
-    Ok(AnyValue::new_void(context))
+
+    Ok(AnyValue::new_from_value(context, call.return_type, value))
 } }
 pub fn bin_op(context: &mut CodegenContext, _expr: &Expr, kind: &BinOpKind, lhs: &Expr, rhs: &Expr) -> Result<AnyValue> { unsafe {
     let lhs_val = match_expr(context, lhs)?;

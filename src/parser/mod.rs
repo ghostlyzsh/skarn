@@ -252,6 +252,18 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
                 return Err(self.error(EarlyEof, Span::at(self.current_pos), "Unexpected end of input"));
             }
         }
+        let return_type = if let Some(Token { kind, span }) = self.first() && kind == ColonColon {
+            self.next(); // consume '::'
+            if let Some(Token { kind, span }) = self.first() && let Ident(ident) = kind {
+                let ctype = CType::from_str(&ident).ok_or_else(|| self.error(UnexpectedToken, span, "Unknown C type"))?;
+                self.next(); // consume type identifier
+                ctype
+            } else {
+                return Err(self.error(UnexpectedToken, Span::at(self.current_pos), "Expected C type after \'::\'"));
+            }
+        } else {
+            return Err(self.error(UnexpectedToken, Span::at(self.current_pos), "Expected '::' and return type"));
+        };
         if let Some(Token { kind, span }) = self.first() {
             if kind != Newline {
                 return Err(self.error(UnexpectedToken, span, "Expected newline after native function declaration"));
@@ -261,7 +273,7 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
 
         Ok(Expr {
             span: Span::new(start_span.start, name_span.end),
-            kind: ExprKind::NativeFunction(name.clone(), None, args, is_variadic),
+            kind: ExprKind::NativeFunction(name.clone(), None, args, is_variadic, return_type),
         })
     }
     pub fn if_expr(&mut self) -> Result<Expr> {
@@ -449,6 +461,7 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
                 binding_id: None,
                 span: Span::new(start_span.start, args.last().map(|(arg, _)| arg.span.end).unwrap_or(name_span.end)),
                 args,
+                return_type: None,
             }),
         })
     }
