@@ -133,7 +133,7 @@ impl TypeChecker {
         let typed_rhs = self.check_expr(rhs)?;
         let ty = if typed_lhs.ty != Ty::Any && typed_rhs.ty != Ty::Any && typed_lhs.ty == typed_rhs.ty {
             match *op {
-                ast::BinOpKind::Add | ast::BinOpKind::Sub | ast::BinOpKind::Mul | ast::BinOpKind::Div => {
+                ast::BinOpKind::Add | ast::BinOpKind::Sub | ast::BinOpKind::Mul | ast::BinOpKind::Div | ast::BinOpKind::Mod => {
                     if typed_lhs.ty == Ty::Number {
                         Ty::Number
                     } else {

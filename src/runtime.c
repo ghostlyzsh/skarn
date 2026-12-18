@@ -74,6 +74,18 @@ AnyValue dynamic_div(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, u
     result.value = 0;
     return result;
 }
+AnyValue dynamic_mod(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, uint64_t rhs_value) {
+    if (lhs_type == rhs_type && lhs_type == TYPE_NUMBER) {
+        AnyValue result;
+        result.type = TYPE_NUMBER;
+        result.value = as_uint64(__builtin_fmod(as_double(lhs_value), as_double(rhs_value)));
+        return result;
+    }
+    AnyValue result;
+    result.type = TYPE_VOID;
+    result.value = 0;
+    return result;
+}
 AnyValue dynamic_gt(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, uint64_t rhs_value) {
     if (lhs_type == rhs_type && lhs_type == TYPE_NUMBER) {
         AnyValue result;
@@ -115,6 +127,18 @@ AnyValue dynamic_lteq(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, 
         AnyValue result;
         result.type = TYPE_BOOL;
         result.value = as_double(lhs_value) <= as_double(rhs_value);
+        return result;
+    }
+    AnyValue result;
+    result.type = TYPE_VOID;
+    result.value = 0;
+    return result;
+}
+AnyValue dynamic_eq(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, uint64_t rhs_value) {
+    if (lhs_type == rhs_type) {
+        AnyValue result;
+        result.type = TYPE_BOOL;
+        result.value = lhs_value == rhs_value;
         return result;
     }
     AnyValue result;

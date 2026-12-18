@@ -41,6 +41,7 @@ pub enum TokenKind {
     GtEq, // >=
     LtEq, // <=
     Eq, // =
+    Percent, // %
 
     // unexpected token for the interpreter
     Unknown,
@@ -219,6 +220,7 @@ impl<'a> Cursor<'a> {
             ')' => CloseParen,
             '{' => OpenBrace,
             '}' => CloseBrace,
+            '%' => Percent,
             _ => Unknown
         };
 

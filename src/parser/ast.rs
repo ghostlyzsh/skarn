@@ -69,6 +69,7 @@ pub enum BinOpKind {
     Sub,
     Mul,
     Div,
+    Mod,
     Gt,
     Lt,
     GtEq,

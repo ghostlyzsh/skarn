@@ -595,7 +595,7 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
     }
     pub fn factor(&mut self) -> Result<Expr> {
         let mut lhs = self.primary()?;
-        while let Some(Token { kind, .. }) = self.first() && (kind == Star || kind == Slash) {
+        while let Some(Token { kind, .. }) = self.first() && (kind == Star || kind == Slash || kind == Percent) {
             let op = self.next().unwrap();
             let rhs = self.factor()?;
             lhs = match op.kind {
@@ -606,6 +606,10 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
                 Slash => Expr {
                     span: Span::new(lhs.span.start, rhs.span.end),
                     kind: ExprKind::BinOp(BinOpKind::Div, Box::new(lhs), Box::new(rhs)),
+                },
+                Percent => Expr {
+                    span: Span::new(lhs.span.start, rhs.span.end),
+                    kind: ExprKind::BinOp(BinOpKind::Mod, Box::new(lhs), Box::new(rhs)),
                 },
                 _ => unreachable!(),
             };
