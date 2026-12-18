@@ -287,7 +287,22 @@ impl<'a> Cursor<'a> {
     fn string(&mut self) -> TokenKind {
         let mut s = String::new();
         while !self.is_eof() && self.first() != '"' {
-            s.push(self.bump().unwrap());
+            let c = self.bump().unwrap();
+            if c == '\\' {
+                let next_char = self.bump().unwrap_or('\0');
+                match next_char {
+                    'n' => s.push('\n'),
+                    't' => s.push('\t'),
+                    '\\' => s.push('\\'),
+                    '"' => s.push('"'),
+                    _ => {
+                        // replacement character to represent error
+                        s.push('\u{FFFD}');
+                    }
+                }
+                continue;
+            }
+            s.push(c);
         }
         if self.is_eof() || self.first() == '\n' {
             return Text(s, false);

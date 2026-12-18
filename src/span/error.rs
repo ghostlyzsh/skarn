@@ -71,6 +71,7 @@ pub enum ErrorKind {
     // parser error
     Confused,
     EarlyEof,
+    InvalidEscape,
     UnknownToken,
     UnexpectedToken,
     UnexpectedEndOfLine,

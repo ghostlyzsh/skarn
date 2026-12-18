@@ -586,6 +586,9 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
                 if !did_close {
                     return Err(self.error(UnclosedString, next.span, "Unclosed string literal"));
                 }
+                if str.contains('\u{FFFD}') {
+                    return Err(self.error(InvalidEscape, next.span, "Invalid escape sequence in string"));
+                }
                 Ok(Expr {
                     kind: ExprKind::Literal(LitKind::Text(str)),
                     span: next.span,
