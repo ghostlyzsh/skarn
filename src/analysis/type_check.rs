@@ -59,6 +59,9 @@ impl TypeChecker {
             ast::ExprKind::If(cond, then, else_expr) => {
                 self.check_if_stmt(expr, cond, then, else_expr.as_deref())
             }
+            ast::ExprKind::While(cond, block) => {
+                self.check_while_stmt(expr, cond, block)
+            }
             ast::ExprKind::Set(var, value) => {
                 let typed_value = Box::new(self.check_expr(value)?);
                 Ok(typed_ast::Expr {
@@ -102,6 +105,15 @@ impl TypeChecker {
         };
         Ok(typed_ast::Expr {
             kind: typed_ast::ExprKind::If(typed_cond, typed_then, typed_else),
+            ty: Ty::Void,
+            span: expr.span,
+        })
+    }
+    pub fn check_while_stmt(&mut self, expr: &ast::Expr, cond: &ast::Expr, block: &ast::Block) -> Result<typed_ast::Expr> {
+        let typed_cond = Box::new(self.check_expr(cond)?);
+        let typed_block = self.check_block(block)?;
+        Ok(typed_ast::Expr {
+            kind: typed_ast::ExprKind::While(typed_cond, typed_block),
             ty: Ty::Void,
             span: expr.span,
         })

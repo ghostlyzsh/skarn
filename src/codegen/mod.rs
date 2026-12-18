@@ -15,6 +15,11 @@ use crate::analysis::ty::Ty;
 use crate::analysis::typed_ast::{BinOpKind, Block, CType, Call, Expr, ExprKind, LitKind, NativeFunctionArg, Variable};
 use crate::parser::ast::EffectArg;
 
+const VOID_ID: u64 = 0;
+const NUMBER_ID: u64 = 1;
+const TEXT_ID: u64 = 2;
+const BOOL_ID: u64 = 3;
+
 /// AnyValue is essentially a tagged union.
 /// Type ids: 0: Void, 1: Number, 2: Text, 3: Bool
 #[derive(Debug, Clone, Copy)]
@@ -319,6 +324,9 @@ pub fn match_expr(context: &mut CodegenContext, expr: &Expr) -> Result<AnyValue>
         ExprKind::If(cond, then, else_expr) => {
             if_stmt(context, cond, then, else_expr.as_deref())
         }
+        ExprKind::While(cond, block) => {
+            while_stmt(context, cond, block)
+        }
         ExprKind::Set(variable, value) => {
             set_expr(context, expr, variable, value)
         }
@@ -457,6 +465,45 @@ pub fn if_stmt(context: &mut CodegenContext, cond: &Expr, then: &Block, else_exp
     //LLVMAddIncoming(value_phi_node, [then_val.value, else_val.value].as_mut_ptr(), [then_bb, else_bb].as_mut_ptr(), 2);
     Ok(AnyValue { type_id: type_phi_node, value: LLVMConstNull(context.get_type(Ty::Void)) })
 } }
+pub fn while_stmt(context: &mut CodegenContext, cond: &Expr, then: &Block) -> Result<AnyValue> { unsafe {
+    let function = LLVMGetBasicBlockParent(LLVMGetInsertBlock(context.builder));
+    let while_start_bb = LLVMAppendBasicBlockInContext(context.context, function, c"whilestart".as_ptr());
+    
+    LLVMBuildBr(context.builder, while_start_bb);
+    LLVMPositionBuilderAtEnd(context.builder, while_start_bb);
+    let cond_val = match_expr(context, cond)?;
+
+    let type_error_bb = LLVMCreateBasicBlockInContext(context.context, c"typeerror".as_ptr());
+    let cond_bb = LLVMCreateBasicBlockInContext(context.context, c"whilecond".as_ptr());
+    let body_bb = LLVMCreateBasicBlockInContext(context.context, c"whilebody".as_ptr());
+    let after_bb = LLVMCreateBasicBlockInContext(context.context, c"whilecont".as_ptr());
+
+    let type_check = LLVMBuildICmp(context.builder, LLVMIntPredicate::LLVMIntNE, cond_val.type_id, LLVMConstInt(context.type_id_type, BOOL_ID, 0), c"whilecond".as_ptr());
+    LLVMBuildCondBr(context.builder, type_check, type_error_bb, cond_bb);
+    LLVMAppendExistingBasicBlock(function, type_error_bb);
+    LLVMPositionBuilderAtEnd(context.builder, type_error_bb);
+    let type_check_func = LLVMGetNamedFunction(context.module, c"expected_bool".as_ptr());
+    let type_check_func_type = LLVMGlobalGetValueType(type_check_func);
+    LLVMBuildCall2(context.builder, type_check_func_type, type_check_func, [cond_val.type_id].as_mut_ptr(), 1, c"".as_ptr());
+    LLVMBuildUnreachable(context.builder);
+
+    LLVMAppendExistingBasicBlock(function, cond_bb);
+    LLVMPositionBuilderAtEnd(context.builder, cond_bb);
+
+    let casted_cond = LLVMBuildCast(context.builder, LLVMGetCastOpcode(cond_val.value, 0, LLVMInt1TypeInContext(context.context), 0),
+        cond_val.value, LLVMInt1TypeInContext(context.context), c"whilecond".as_ptr());
+    LLVMBuildCondBr(context.builder, casted_cond, body_bb, after_bb);
+
+    LLVMAppendExistingBasicBlock(function, body_bb);
+    LLVMPositionBuilderAtEnd(context.builder, body_bb);
+    emit_block(context, then)?;
+    LLVMBuildBr(context.builder, while_start_bb);
+
+    LLVMAppendExistingBasicBlock(function, after_bb);
+    LLVMPositionBuilderAtEnd(context.builder, after_bb);
+
+    Ok(AnyValue::new_void(context))
+} }
 
 pub fn emit_block(context: &mut CodegenContext, block: &Block) -> Result<AnyValue> {
     for expr in &block.exprs {
@@ -486,7 +533,7 @@ pub fn set_expr(context: &mut CodegenContext, _expr: &Expr, variable: &Variable,
 pub fn emit_variable(context: &mut CodegenContext, _expr: &Expr, variable: &Variable) -> Result<AnyValue> { unsafe {
     let binding_id = variable.binding_id;
     if let Some((name, alloca)) = context.named_values.get(&binding_id) {
-        let type_id = LLVMBuildLoad2(context.builder, context.type_id_type, alloca.value, (name.clone() + ".type\0").as_ptr() as *const i8);
+        let type_id = LLVMBuildLoad2(context.builder, context.type_id_type, alloca.type_id, (name.clone() + ".type\0").as_ptr() as *const i8);
         let value = LLVMBuildLoad2(context.builder, context.value_type, alloca.value, (name.clone() + ".value\0").as_ptr() as *const i8);
         Ok(AnyValue { type_id, value })
     } else {

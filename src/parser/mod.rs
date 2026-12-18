@@ -72,6 +72,7 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
                 Ident(ident) => {
                     match ident.as_str() {
                         "if" => return self.if_expr(),
+                        "while" => return self.while_expr(),
                         "effect" => return self.effect(),
                         name if self.effects.as_ref()
                             .map(|effects| effects.iter().any(|effect| effect.name == name))
@@ -275,6 +276,47 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
             span: Span::new(start_span.start, name_span.end),
             kind: ExprKind::NativeFunction(name.clone(), None, args, is_variadic, return_type),
         })
+    }
+    pub fn while_expr(&mut self) -> Result<Expr> {
+        let Token { span: while_span, .. } = self.next().unwrap(); // consume 'while'
+
+        let condition = self.expr()?;
+
+        if let Some(Token { kind, span }) = self.first() && kind == Colon {
+            if kind != Colon {
+                return Err(self.error(UnexpectedToken, span, "Expected colon after while condition"));
+            }
+        } else {
+            return Err(self.error(UnexpectedToken, Span::at(condition.span.end), "Expected colon after while condition"));
+        }
+        self.next(); // consume ':'
+
+        if let Some(Token { kind, .. }) = self.first() && kind == Newline {
+            self.next(); // consume newline
+        } else {
+            return Err(self.error(UnexpectedToken, Span::at(self.current_pos), "Expected newline after while condition"));
+        }
+        if let Some(Token { kind, span }) = self.first() {
+            if let Indent(indent_amount) = kind {
+                if indent_amount <= *self.indentation_stack.last().unwrap_or(&0) {
+                    return Err(self.error(UnexpectedToken, span, "Expected indentation after while condition"));
+                }
+                self.indentation_stack.push(indent_amount);
+            } else {
+                return Err(self.error(UnexpectedToken, span, "Expected indentation after while condition"));
+            }
+        }
+
+        // process block
+        let block = self.block()?;
+
+        self.indentation_stack.pop();
+
+        Ok(Expr {
+            span: Span::new(while_span.start, block.span.end),
+            kind: ExprKind::While(Box::new(condition), block),
+        })
+
     }
     pub fn if_expr(&mut self) -> Result<Expr> {
         let Token { span: if_span, .. } = self.next().unwrap(); // consume 'if'

@@ -25,6 +25,7 @@ pub enum ExprKind {
     NativeFunction(String, BindingId, Vec<NativeFunctionArg>, bool, CType), // function name, argument names, is variadic
     Set(Variable, Box<Expr>),
     If(Box<Expr>, Block, Option<Box<Expr>>),
+    While(Box<Expr>, Block),
     Block(Block),
 
     BinOp(BinOpKind, Box<Expr>, Box<Expr>),

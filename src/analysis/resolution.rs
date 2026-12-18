@@ -84,6 +84,15 @@ impl Resolver {
                 self.scopes.pop();
                 Ok(())
             }
+            ExprKind::While(cond, block) => {
+                self.scopes.push(Scope::new(ScopeType::Block));
+                self.resolve_expr(cond)?;
+                for expr in block.exprs.iter_mut() {
+                    self.resolve_expr(expr)?;
+                }
+                self.scopes.pop();
+                Ok(())
+            }
             ExprKind::Block(block) => {
                 self.scopes.push(Scope::new(ScopeType::Block));
                 for expr in block.exprs.iter_mut() {

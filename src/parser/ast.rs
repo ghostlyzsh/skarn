@@ -31,6 +31,7 @@ pub enum ExprKind {
     EffectCall(String, Vec<Expr>),
     NativeFunction(String, Option<BindingId>, Vec<NativeFunctionArg>, bool, CType), // bool: is variadic
     Set(Variable, Box<Expr>),
+    While(Box<Expr>, Block),
     If(Box<Expr>, Block, Option<Box<Expr>>),
     Block(Block),
 

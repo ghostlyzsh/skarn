@@ -124,6 +124,6 @@ AnyValue dynamic_lteq(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, 
 }
 
 void expected_bool(uint64_t type_id) {
-    printf("Type error: expected bool, got \n");
+    printf("Type error: expected bool, got %ld \n", type_id);
     exit(1);
 }
