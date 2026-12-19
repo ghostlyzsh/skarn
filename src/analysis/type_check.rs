@@ -140,7 +140,7 @@ impl TypeChecker {
                         return Err(PError::new(ErrorKind::TypeMismatch, expr.span, format!("Cannot {} {:?}", typed_ast::BinOpKind::from(*op).to_string(), typed_lhs.ty)).into());
                     }
                 }
-                ast::BinOpKind::Gt | ast::BinOpKind::Lt | ast::BinOpKind::GtEq | ast::BinOpKind::LtEq | ast::BinOpKind::Eq => {
+                ast::BinOpKind::Gt | ast::BinOpKind::Lt | ast::BinOpKind::GtEq | ast::BinOpKind::LtEq | ast::BinOpKind::Eq | ast::BinOpKind::Ne => {
                     Ty::Bool
                 }
             }

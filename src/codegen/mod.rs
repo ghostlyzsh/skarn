@@ -122,6 +122,7 @@ pub enum RuntimeFunction {
     DynamicGtEq,
     DynamicLtEq,
     DynamicEq,
+    DynamicNe,
 }
 
 #[derive(Debug, Clone)]
@@ -237,6 +238,7 @@ impl CodegenContext {
                     RuntimeFunction::DynamicGtEq => c"dynamic_gteq",
                     RuntimeFunction::DynamicLtEq => c"dynamic_lteq",
                     RuntimeFunction::DynamicEq => c"dynamic_eq",
+                    RuntimeFunction::DynamicNe => c"dynamic_ne",
                 };
                 LLVMGetNamedFunction(self.module, func_name.as_ptr())
             };
@@ -578,6 +580,7 @@ pub fn bin_op(context: &mut CodegenContext, _expr: &Expr, kind: &BinOpKind, lhs:
         BinOpKind::GtEq => RuntimeFunction::DynamicGtEq,
         BinOpKind::LtEq => RuntimeFunction::DynamicLtEq,
         BinOpKind::Eq => RuntimeFunction::DynamicEq,
+        BinOpKind::Ne => RuntimeFunction::DynamicNe,
     };
     let dynamic_op = context.get_runtime_function(runtime_function);
     let dynamic_op_type = LLVMGlobalGetValueType(dynamic_op);

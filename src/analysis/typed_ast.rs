@@ -77,6 +77,7 @@ pub enum BinOpKind {
     GtEq,
     LtEq,
     Eq,
+    Ne,
 }
 impl From<ast::BinOpKind> for BinOpKind {
     fn from(op: ast::BinOpKind) -> Self {
@@ -91,6 +92,7 @@ impl From<ast::BinOpKind> for BinOpKind {
             ast::BinOpKind::GtEq => BinOpKind::GtEq,
             ast::BinOpKind::LtEq => BinOpKind::LtEq,
             ast::BinOpKind::Eq => BinOpKind::Eq,
+            ast::BinOpKind::Ne => BinOpKind::Ne,
         }
     }
 }
@@ -107,6 +109,7 @@ impl Display for BinOpKind {
             BinOpKind::GtEq => "greater than or equal to",
             BinOpKind::LtEq => "less than or equal to",
             BinOpKind::Eq => "equal to",
+            BinOpKind::Ne => "not equal to",
         };
         write!(f, "{}", op_str)
     }

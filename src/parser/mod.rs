@@ -548,12 +548,19 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
     }
     pub fn equality(&mut self) -> Result<Expr> {
         let mut lhs = self.comparison()?;
-        while let Some(Token { kind, .. }) = self.first() && kind == Eq {
-            let _op = self.next().unwrap();
+        while let Some(Token { kind, .. }) = self.first() && (kind == Eq || kind == BangEqual) {
+            let op = self.next().unwrap();
             let rhs = self.comparison()?;
-            lhs = Expr {
-                span: Span::new(lhs.span.start, rhs.span.end),
-                kind: ExprKind::BinOp(BinOpKind::Eq, Box::new(lhs), Box::new(rhs)),
+            lhs = match op.kind {
+                Eq => Expr {
+                    span: Span::new(lhs.span.start, rhs.span.end),
+                    kind: ExprKind::BinOp(BinOpKind::Eq, Box::new(lhs), Box::new(rhs)),
+                },
+                BangEqual => Expr {
+                    span: Span::new(lhs.span.start, rhs.span.end),
+                    kind: ExprKind::BinOp(BinOpKind::Ne, Box::new(lhs), Box::new(rhs)),
+                },
+                _ => unreachable!(),
             };
         }
 

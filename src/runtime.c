@@ -146,6 +146,18 @@ AnyValue dynamic_eq(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, ui
     result.value = 0;
     return result;
 }
+AnyValue dynamic_ne(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, uint64_t rhs_value) {
+    if (lhs_type == rhs_type) {
+        AnyValue result;
+        result.type = TYPE_BOOL;
+        result.value = lhs_value != rhs_value;
+        return result;
+    }
+    AnyValue result;
+    result.type = TYPE_VOID;
+    result.value = 0;
+    return result;
+}
 
 void expected_bool(uint64_t type_id) {
     printf("Type error: expected bool, got %ld \n", type_id);

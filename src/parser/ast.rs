@@ -75,6 +75,7 @@ pub enum BinOpKind {
     GtEq,
     LtEq,
     Eq,
+    Ne,
 }
 
 #[derive(Debug, Clone, PartialEq)]

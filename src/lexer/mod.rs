@@ -41,6 +41,8 @@ pub enum TokenKind {
     GtEq, // >=
     LtEq, // <=
     Eq, // =
+    Bang, // !
+    BangEqual, // !=
     Percent, // %
 
     // unexpected token for the interpreter
@@ -193,6 +195,13 @@ impl<'a> Cursor<'a> {
             '+' => Plus,
             '*' => Star,
             '/' => Slash,
+            '!' => {
+                if self.bump_if('=') {
+                    BangEqual
+                } else {
+                    Bang
+                }
+            }
             '-' => Minus,
             '=' => Eq,
             '>' => {
