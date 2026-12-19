@@ -54,10 +54,10 @@ impl AnyValue {
             LLVMConstInt(LLVMInt64TypeInContext(context.context), 2, LLVMBool::from(true))
         };
         let value = unsafe {
-            let c_string = std::ffi::CString::new(value.as_str()).expect("Failed to create CString");
-            let global_var = LLVMAddGlobal(context.module, LLVMArrayType2(LLVMInt8TypeInContext(context.context), c_string.as_bytes().len() as u64), c".str".as_ptr());
+            let c_string = value.as_bytes();
+            let global_var = LLVMAddGlobal(context.module, LLVMArrayType2(LLVMInt8TypeInContext(context.context), c_string.len() as u64), c".str".as_ptr());
             LLVMSetInitializer(global_var, LLVMConstArray2(LLVMInt8TypeInContext(context.context),
-                                                           c_string.as_bytes().iter().map(|c| LLVMConstInt(LLVMInt8TypeInContext(context.context), *c as u64, 0)).collect::<Vec<_>>().as_mut_ptr(),
+                                                           c_string.iter().map(|c| LLVMConstInt(LLVMInt8TypeInContext(context.context), *c as u64, 0)).collect::<Vec<_>>().as_mut_ptr(),
                                                            value.len() as u64));
             LLVMSetGlobalConstant(global_var, LLVMBool::from(true));
             LLVMConstPointerCast(global_var, context.value_type)

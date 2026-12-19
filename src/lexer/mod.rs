@@ -296,6 +296,7 @@ impl<'a> Cursor<'a> {
                     'n' => s.push('\n'),
                     't' => s.push('\t'),
                     '\\' => s.push('\\'),
+                    '0' => s.push('\0'),
                     '"' => s.push('"'),
                     _ => {
                         // replacement character to represent error

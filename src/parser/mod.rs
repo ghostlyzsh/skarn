@@ -59,6 +59,11 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
     fn first(&mut self) -> Option<Token> {
         self.tokenizer.clone().find(|tok| tok.kind != Whitespace)
     }
+    fn second(&mut self) -> Option<Token> {
+        let mut tokenizer = self.tokenizer.clone();
+        tokenizer.find(|tok| tok.kind != Whitespace);
+        tokenizer.find(|tok| tok.kind != Whitespace)
+    }
     pub fn is_eof(&self) -> bool {
         self.tokenizer.clone().next().is_none()
     }
@@ -352,6 +357,15 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
         let block = self.block()?;
 
         self.indentation_stack.pop();
+
+        if let Some(token) = self.first() && let Indent(indent_amount) = token.kind {
+            if let Some(Token { kind, span }) = self.second() && kind == Ident("else".to_string()) {
+                if indent_amount != *self.indentation_stack.last().unwrap_or(&0) {
+                    return Err(self.error(UnexpectedToken, token.span, "Unexpected indentation after if block"));
+                }
+                self.next();
+            }
+        }
 
         let mut else_expr = None;
         if let Some(Token { kind, span }) = self.first() {
