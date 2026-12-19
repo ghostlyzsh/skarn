@@ -78,10 +78,12 @@ impl Resolver {
                 for expr in block.exprs.iter_mut() {
                     self.resolve_expr(expr)?;
                 }
-                if let Some(else_expr) = else_block {
-                    self.resolve_expr(else_expr)?;
-                }
                 self.scopes.pop();
+                if let Some(else_expr) = else_block {
+                    self.scopes.push(Scope::new(ScopeType::Block));
+                    self.resolve_expr(else_expr)?;
+                    self.scopes.pop();
+                }
                 Ok(())
             }
             ExprKind::While(cond, block) => {
