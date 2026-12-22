@@ -4,7 +4,9 @@ pub mod span;
 pub mod codegen;
 pub mod analysis;
 
-use anyhow::Result;
+use std::ffi::{CStr, CString};
+use std::process::Output;
+use anyhow::{anyhow, Result};
 use clap::Parser as ClapParser;
 use llvm_sys::analysis::LLVMVerifyModule;
 use llvm_sys::core::{LLVMCreatePassManager, LLVMDisposeMessage, LLVMDumpModule};
@@ -134,6 +136,7 @@ fn main() -> Result<()> {
 
     let mut codegen_context = CodegenContext::new(source_file);
 
+    let output_path = "target/debug/output.o";
     unsafe {
         start_codegen(&mut codegen_context, typed_exprs.clone())?;
 
@@ -148,17 +151,69 @@ fn main() -> Result<()> {
             std::process::exit(1);
         }
 
-        let output_path = c"target/debug/output.o";
         LLVMTargetMachineEmitToFile(
             codegen_context.target_machine,
             codegen_context.module,
-            output_path.as_ptr(),
+            CString::new(output_path).unwrap().as_ptr(),
             llvm_sys::target_machine::LLVMCodeGenFileType::LLVMObjectFile,
             &mut error,
         );
         LLVMDisposeMessage(error);
     }
 
+    let scrt1 = command("gcc", &["-print-file-name=Scrt1.o"])?;
+    let crti = command("gcc", &["-print-file-name=crti.o"])?;
+    let crtbeginS = command("gcc", &["-print-file-name=crtbeginS.o"])?;
+    let crtendS = command("gcc", &["-print-file-name=crtendS.o"])?;
+    let crtn = command("gcc", &["-print-file-name=crtn.o"])?;
+    let search_dirs = command("gcc", &["-print-search-dirs"])?;
+
+    let dirs = unsafe { std::str::from_utf8_unchecked(&search_dirs.stdout).trim() };
+    let libraries = dirs.find("libraries: ").unwrap();
+    let mut search_dirs = dirs[(libraries+12)..].split(":")
+        .map(|s| "-L".to_owned() + s.trim()).collect::<Vec<_>>();
+
+    let mut args = vec![
+        "-dynamic-linker".to_string(),
+        "/lib64/ld-linux-x86-64.so.2".to_string(),
+        "-m".to_string(), "elf_x86_64".to_string(),
+        "-pie".to_string(),
+
+        unsafe { std::str::from_utf8_unchecked(&scrt1.stdout).trim() }.to_string(),
+        unsafe { std::str::from_utf8_unchecked(&crti.stdout).trim() }.to_string(),
+        unsafe { std::str::from_utf8_unchecked(&crtbeginS.stdout).trim() }.to_string(),
+
+        output_path.to_string(),
+
+        "-o".to_string(),
+        "target/debug/output".to_string(),
+        unsafe { std::str::from_utf8_unchecked(&crtendS.stdout).trim() }.to_string(),
+        unsafe { std::str::from_utf8_unchecked(&crtn.stdout).trim() }.to_string(),
+        // "/usr/bin/../lib64/gcc/x86_64-pc-linux-gnu/16/crtendS.o".to_string(),
+        // "/usr/bin/../lib64/gcc/x86_64-pc-linux-gnu/16/../../../../lib64/crtn.o".to_string(),
+    ];
+    args.append(&mut search_dirs);
+    args.append(&mut vec![
+        "-lc".to_string(),
+        "-lm".to_string(),
+        "-lgcc".to_string(),
+        "-lgcc_s".to_string(),
+    ]);
+    let result = lld_rs::link(lld_rs::LldFlavor::Elf, &args);
+    result.ok().map_err(|e| anyhow::anyhow!("Linking failed: {}", e))?;
+
+    std::fs::remove_file("target/debug/output.o")?;
+
 
     Ok(())
+}
+
+fn command(process: &str, args: &[&str]) -> Result<Output> {
+    let output = std::process::Command::new(process).args(args).output()?;
+    if !output.status.success() {
+        unsafe {
+            return Err(anyhow!("{} {:?} failed with status {}, output {}", process, args, output.status, std::str::from_utf8_unchecked(&output.stderr)));
+        }
+    }
+    Ok(output)
 }
