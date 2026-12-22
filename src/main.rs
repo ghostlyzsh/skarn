@@ -21,6 +21,9 @@ use crate::span::SourceFile;
 #[derive(ClapParser)]
 struct Options {
     input: String,
+
+    #[clap(short)]
+    output: Option<String>,
 }
 
 fn main() -> Result<()> {
@@ -28,8 +31,6 @@ fn main() -> Result<()> {
 
     let contents = std::fs::read_to_string(options.input.clone())?;
 
-    // let tokens = tokenize(&contents, 0).collect::<Vec<_>>();
-    // println!("{:?}", tokens);
     let mut did_error = false;
 
     let source_file = SourceFile::new(contents.clone());
@@ -136,7 +137,7 @@ fn main() -> Result<()> {
 
     let mut codegen_context = CodegenContext::new(source_file);
 
-    let output_path = "target/debug/output.o";
+    let output_path = "output.o";
     unsafe {
         start_codegen(&mut codegen_context, typed_exprs.clone())?;
 
@@ -186,7 +187,7 @@ fn main() -> Result<()> {
         output_path.to_string(),
 
         "-o".to_string(),
-        "target/debug/output".to_string(),
+        options.output.clone().unwrap_or("output".to_string()).to_string(),
         unsafe { std::str::from_utf8_unchecked(&crtendS.stdout).trim() }.to_string(),
         unsafe { std::str::from_utf8_unchecked(&crtn.stdout).trim() }.to_string(),
         // "/usr/bin/../lib64/gcc/x86_64-pc-linux-gnu/16/crtendS.o".to_string(),
@@ -202,8 +203,11 @@ fn main() -> Result<()> {
     let result = lld_rs::link(lld_rs::LldFlavor::Elf, &args);
     result.ok().map_err(|e| anyhow::anyhow!("Linking failed: {}", e))?;
 
-    std::fs::remove_file("target/debug/output.o")?;
+    std::fs::remove_file(output_path)?;
 
+    let mut executable = std::process::Command::new(options.output.unwrap_or("output".to_string()));
+    let output = executable.output()?;
+    println!("{}", String::from_utf8_lossy(&output.stdout).trim());
 
     Ok(())
 }
