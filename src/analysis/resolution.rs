@@ -136,7 +136,6 @@ impl Resolver {
                 Ok(())
             }
             ExprKind::Call(Call { name, binding_id, args, span, return_type }) => {
-                println!("{:?}", self.scopes);
                 (*binding_id, *return_type) = if let Some((id, ctype)) = self.resolve_native(name) {
                     (Some(id), Some(ctype))
                 } else {
@@ -155,6 +154,11 @@ impl Resolver {
                 for expr in exprs {
                     self.resolve_expr(expr)?;
                 }
+                Ok(())
+            }
+            ExprKind::Subscript(lhs, index) => {
+                self.resolve_expr(lhs)?;
+                self.resolve_expr(index)?;
                 Ok(())
             }
         }

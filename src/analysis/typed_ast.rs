@@ -30,6 +30,7 @@ pub enum ExprKind {
     Block(Block),
 
     BinOp(BinOpKind, Box<Expr>, Box<Expr>),
+    Subscript(Box<Expr>, Box<Expr>),
     Group(Box<Expr>),
     Call(Call),
 }

@@ -615,7 +615,7 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
         Ok(lhs)
     }
     pub fn factor(&mut self) -> Result<Expr> {
-        let mut lhs = self.primary()?;
+        let mut lhs = self.subscript()?;
         while let Some(Token { kind, .. }) = self.first() && (kind == Star || kind == Slash || kind == Percent) {
             let op = self.next().unwrap();
             let rhs = self.factor()?;
@@ -636,6 +636,28 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
             };
         }
 
+        Ok(lhs)
+    }
+    pub fn subscript(&mut self) -> Result<Expr> {
+        let mut lhs = self.primary()?;
+
+        while let Some(Token { kind, .. }) = self.first() && kind == OpenSquare {
+            self.next();
+            let index = self.expr()?;
+            if let Some(Token { kind, span }) = self.first() {
+                if kind == CloseSquare {
+                    self.next();
+                    lhs = Expr {
+                        span: Span::new(lhs.span.start, span.end),
+                        kind: ExprKind::Subscript(Box::new(lhs), Box::new(index)),
+                    };
+                } else {
+                    return Err(self.error(UnexpectedToken, span, "Expected ']'"))
+                }
+            } else {
+                return Err(self.error(UnexpectedToken, Span::at(self.current_pos), "Expected ']'"))
+            }
+        }
         Ok(lhs)
     }
     pub fn primary(&mut self) -> Result<Expr> {

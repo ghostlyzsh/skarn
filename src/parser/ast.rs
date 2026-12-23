@@ -24,10 +24,12 @@ pub struct Expr {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExprKind {
+    // literal-like
     Variable(Variable),
     Literal(LitKind),
     Array(Vec<Expr>),
 
+    // statements
     Effect(String, Vec<EffectArg>, Block),
     EffectCall(String, Vec<Expr>),
     NativeFunction(String, Option<BindingId>, Vec<NativeFunctionArg>, bool, CType), // bool: is variadic
@@ -36,7 +38,9 @@ pub enum ExprKind {
     If(Box<Expr>, Block, Option<Box<Expr>>),
     Block(Block),
 
+    // expressions
     BinOp(BinOpKind, Box<Expr>, Box<Expr>),
+    Subscript(Box<Expr>, Box<Expr>),
     Call(Call),
     Group(Box<Expr>),
 }

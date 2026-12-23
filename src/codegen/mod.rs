@@ -351,6 +351,9 @@ pub fn match_expr(context: &mut CodegenContext, expr: &Expr) -> Result<AnyValue>
         ExprKind::Literal(lit) => {
             literal(context, expr, lit)
         }
+        ExprKind::Subscript(lhs, index) => {
+            subscript(context, lhs, index)
+        }
         ExprKind::Array(exprs) => {
             array(context, exprs)
         }
@@ -634,6 +637,40 @@ pub fn literal(context: &mut CodegenContext, _expr: &Expr, lit_kind: &LitKind) -
     }
 }
 
+pub fn subscript(context: &mut CodegenContext, lhs: &Expr, index: &Expr) -> Result<AnyValue> { unsafe {
+    let array = match_expr(context, lhs)?;
+    let array_ptr = LLVMBuildIntToPtr(context.builder, array.value,
+                                      LLVMPointerTypeInContext(context.context, 0), c"array_ptr".as_ptr());
+
+    let index_type = LLVMInt64TypeInContext(context.context);
+    let index = match_expr(context, index)?;
+    let index_value = LLVMBuildBitCast(
+        context.builder,
+        index.value,
+        LLVMDoubleTypeInContext(context.context),
+        c"".as_ptr(),
+    );
+    let index_value = LLVMBuildCast(
+        context.builder,
+        LLVMGetCastOpcode(index_value, 0, context.value_type, 0),
+        index_value,
+        index_type,
+        c"casted_index".as_ptr(),
+    );
+    let index_type_id = LLVMBuildMul(context.builder, index_value, LLVMConstInt(index_type, 2, 0), c"".as_ptr());
+    let index_value = LLVMBuildAdd(context.builder, index_type_id, LLVMConstInt(index_type, 1, 0), c"".as_ptr());
+    let type_id = LLVMBuildInBoundsGEP2(context.builder, context.value_type, array_ptr,
+                                [index_type_id].as_mut_ptr(), 1, c"".as_ptr());
+    let value = LLVMBuildInBoundsGEP2(context.builder, context.value_type, array_ptr,
+                              [index_value].as_mut_ptr(), 1, c"".as_ptr());
+    let type_id = LLVMBuildLoad2(context.builder, context.value_type, type_id, c"".as_ptr());
+    let value = LLVMBuildLoad2(context.builder, context.value_type, value, c"".as_ptr());
+
+    Ok(AnyValue {
+        type_id,
+        value,
+    })
+} }
 pub fn array(context: &mut CodegenContext, exprs: &Vec<Expr>) -> Result<AnyValue> { unsafe {
     let values = exprs.iter().map(|e| match_expr(context, e)).collect::<Result<Vec<AnyValue>>>()?;
     let array = AnyValue::new_array(context, values.len() * 2);

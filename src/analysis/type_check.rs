@@ -17,6 +17,13 @@ impl TypeChecker {
             ast::ExprKind::Literal(lit) => {
                 self.check_literal(expr, lit)
             }
+            ast::ExprKind::Subscript(lhs, index) => {
+                Ok(typed_ast::Expr {
+                    kind: typed_ast::ExprKind::Subscript(Box::new(self.check_expr(lhs)?), Box::new(self.check_expr(index)?)),
+                    span: expr.span,
+                    ty: Ty::Any,
+                })
+            }
             ast::ExprKind::Array(exprs) => {
                 Ok(typed_ast::Expr {
                     kind: typed_ast::ExprKind::Array(exprs.iter().map(|expr| self.check_expr(expr)).flatten().collect::<Vec<_>>()),
