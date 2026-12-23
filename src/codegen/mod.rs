@@ -19,6 +19,7 @@ const VOID_ID: u64 = 0;
 const NUMBER_ID: u64 = 1;
 const TEXT_ID: u64 = 2;
 const BOOL_ID: u64 = 3;
+const ARRAY_ID: u64 = 4;
 
 /// AnyValue is essentially a tagged union.
 /// Type ids: 0: Void, 1: Number, 2: Text, 3: Bool
@@ -72,6 +73,21 @@ impl AnyValue {
             LLVMConstInt(LLVMInt64TypeInContext(context.context), if value { 1 } else { 0 }, LLVMBool::from(false))
         };
         Self { type_id: bool_id, value }
+    }
+    pub fn new_array(context: &mut CodegenContext, size: usize) -> Self {
+        let type_id = unsafe {
+            LLVMConstInt(LLVMInt64TypeInContext(context.context), ARRAY_ID, LLVMBool::from(false))
+        };
+        let value = unsafe {
+            let (malloc_ty, malloc) = get_malloc(context);
+            LLVMBuildCall2(context.builder, malloc_ty, malloc,
+                           [LLVMConstInt(LLVMInt64TypeInContext(context.context), (size * size_of::<usize>()) as u64, 0)].as_mut_ptr(),
+                           1, c"".as_ptr())
+        };
+        Self {
+            type_id,
+            value,
+        }
     }
     pub fn new_from_value(context: &mut CodegenContext, ctype: CType, value: LLVMValueRef) -> Self { unsafe {
         match ctype {
@@ -144,7 +160,7 @@ impl CodegenContext {
     pub fn new(source_file: SourceFile) -> Self {
         let context = unsafe { LLVMContextCreate() };
         let builder = unsafe { LLVMCreateBuilderInContext(context) };
-        let module = unsafe { LLVMModuleCreateWithNameInContext(c"rusk".as_ptr(), context) };
+        let module = unsafe { LLVMModuleCreateWithNameInContext(c"skarn".as_ptr(), context) };
         let type_id_type = unsafe { LLVMInt64TypeInContext(context) };
         let value_type = unsafe { LLVMInt64TypeInContext(context) };
 
@@ -258,6 +274,16 @@ impl Drop for CodegenContext {
     }
 }
 
+pub fn get_malloc(context: &mut CodegenContext) -> (LLVMTypeRef, LLVMValueRef) { unsafe {
+    let mut function = LLVMGetNamedFunction(context.module, c"malloc".as_ptr());
+    if function.is_null() {
+        let function_ty = LLVMFunctionType(LLVMPointerTypeInContext(context.context, 0),
+                                           vec![LLVMInt64TypeInContext(context.context)].as_mut_ptr(), 1, 0);
+        function = LLVMAddFunction(context.module, c"malloc".as_ptr(), function_ty);
+    }
+    (LLVMGlobalGetValueType(function), function)
+} }
+
 pub fn emit_runtime_call(context: &mut CodegenContext, func: RuntimeFunction, args: &[AnyValue]) -> Result<AnyValue> { unsafe {
     let llvm_func = context.get_runtime_function(func);
     let llvm_func_type = LLVMGlobalGetValueType(llvm_func);
@@ -324,6 +350,9 @@ pub fn match_expr(context: &mut CodegenContext, expr: &Expr) -> Result<AnyValue>
         }
         ExprKind::Literal(lit) => {
             literal(context, expr, lit)
+        }
+        ExprKind::Array(exprs) => {
+            array(context, exprs)
         }
         ExprKind::If(cond, then, else_expr) => {
             if_stmt(context, cond, then, else_expr.as_deref())
@@ -604,3 +633,16 @@ pub fn literal(context: &mut CodegenContext, _expr: &Expr, lit_kind: &LitKind) -
         }
     }
 }
+
+pub fn array(context: &mut CodegenContext, exprs: &Vec<Expr>) -> Result<AnyValue> { unsafe {
+    let values = exprs.iter().map(|e| match_expr(context, e)).collect::<Result<Vec<AnyValue>>>()?;
+    let array = AnyValue::new_array(context, values.len() * 2);
+    for (i, value) in values.iter().enumerate() {
+        let element_type = LLVMBuildGEP2(context.builder, context.value_type, array.value, [LLVMConstInt(context.value_type, (i*2) as u64, 0)].as_mut_ptr(), 1, c"element.type".as_ptr());
+        let element_value = LLVMBuildGEP2(context.builder, context.value_type, array.value, [LLVMConstInt(context.value_type, (i*2+1) as u64, 0)].as_mut_ptr(), 1, c"element.value".as_ptr());
+        LLVMBuildStore(context.builder, value.type_id, element_type);
+        LLVMBuildStore(context.builder, value.value, element_value);
+    }
+    let array = AnyValue::new(array.type_id, LLVMBuildPtrToInt(context.builder, array.value, context.value_type, c"".as_ptr()));
+    Ok(array)
+} }

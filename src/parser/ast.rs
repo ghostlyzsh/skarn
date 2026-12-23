@@ -26,6 +26,7 @@ pub struct Expr {
 pub enum ExprKind {
     Variable(Variable),
     Literal(LitKind),
+    Array(Vec<Expr>),
 
     Effect(String, Vec<EffectArg>, Block),
     EffectCall(String, Vec<Expr>),

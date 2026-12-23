@@ -690,6 +690,9 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
                     kind: ExprKind::Variable(variable),
                 })
             }
+            OpenSquare => {
+                self.array(next.span.start)
+            }
             Newline => Err(self.error(UnexpectedEndOfLine, next.span, "Unexpected end of line")),
             Unknown => Err(self.error(UnknownToken, next.span,
                           format!("Unknown character \'{}\'", next.span.get_slice(&self.source_file).unwrap()))),
@@ -702,6 +705,32 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
                 }
             },
         }
+    }
+    pub fn array(&mut self, start: usize) -> Result<Expr> {
+        // '[' already consumed
+        let mut exprs = Vec::new();
+        loop {
+            exprs.push(self.expr()?);
+            if !matches!(self.first(), Some(Token { kind: Comma, .. })) {
+                break;
+            } else {
+                self.next();
+            }
+        }
+        let end = match self.first() {
+            Some(Token { kind: CloseSquare, span }) => {
+                self.next();
+                span.end
+            }
+            Some(token) => {
+                return Err(self.error(UnexpectedToken, token.span, "Expected ']' at end of array"));
+            }
+            None => return Err(self.error(EarlyEof, Span::at(self.current_pos), "Expected ']' at end of array")),
+        };
+        Ok(Expr {
+            span: Span::new(start, end),
+            kind: ExprKind::Array(exprs),
+        })
     }
 
     fn error(&mut self, kind: ErrorKind, span: Span, message: impl ToString) -> Error {

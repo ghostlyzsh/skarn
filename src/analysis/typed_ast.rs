@@ -19,6 +19,7 @@ pub struct Expr {
 pub enum ExprKind {
     Variable(Variable),
     Literal(LitKind),
+    Array(Vec<Expr>),
 
     Effect(String, Vec<ast::EffectArg>, Block),
     EffectCall(String, Vec<Expr>),

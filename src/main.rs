@@ -205,10 +205,11 @@ fn main() -> Result<()> {
 
     std::fs::remove_file(output_path)?;
 
+    println!("Compiled successfully!\n");
+
     let mut executable = std::process::Command::new(options.output.unwrap_or("output".to_string()));
     let output = executable.output()?;
     println!("{}", String::from_utf8_lossy(&output.stdout).trim());
-
     Ok(())
 }
 

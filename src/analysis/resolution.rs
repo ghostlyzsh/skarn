@@ -151,6 +151,12 @@ impl Resolver {
                 }
                 Ok(())
             }
+            ExprKind::Array(exprs) => {
+                for expr in exprs {
+                    self.resolve_expr(expr)?;
+                }
+                Ok(())
+            }
         }
     }
     pub fn resolve_native(&mut self, name: &String) -> Option<(BindingId, CType)> {

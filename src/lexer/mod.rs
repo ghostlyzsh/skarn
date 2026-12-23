@@ -30,6 +30,8 @@ pub enum TokenKind {
     CloseParen, // )
     OpenBrace, // {
     CloseBrace, // }
+    OpenSquare, // [
+    CloseSquare, // ]
     Colon, // :
     ColonColon, // ::
     Plus, // +
@@ -229,6 +231,8 @@ impl<'a> Cursor<'a> {
             ')' => CloseParen,
             '{' => OpenBrace,
             '}' => CloseBrace,
+            '[' => OpenSquare,
+            ']' => CloseSquare,
             '%' => Percent,
             _ => Unknown
         };
