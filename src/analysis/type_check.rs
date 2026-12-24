@@ -119,7 +119,7 @@ impl TypeChecker {
                 Ok(typed_ast::Expr {
                     span: expr.span,
                     ty: Ty::Bool,
-                    kind: typed_ast::ExprKind::TypeOf(Box::new(self.check_expr(lhs)?), *concrete_ty),
+                    kind: typed_ast::ExprKind::TypeOf(Box::new(self.check_expr(lhs)?), concrete_ty.clone()),
                 })
             }
         }

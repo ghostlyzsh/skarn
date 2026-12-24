@@ -21,7 +21,7 @@ const DOUBLE_ID: u64 = 2;
 const TEXT_ID: u64 = 3;
 const BOOL_ID: u64 = 4;
 const ARRAY_ID: u64 = 5;
-
+const POINTER_ID: u64 = 6;
 
 #[derive(Debug, Clone, Copy)]
 pub struct AnyVariable<'ctx> {
@@ -548,7 +548,7 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
     }
     pub fn type_of(&mut self, lhs: &Expr, ty: &ConcreteTy) -> Result<AnyValue<'a>> {
         let lhs_val = self.match_expr(lhs)?;
-        let expected_type_id: u64 = (*ty).into();
+        let expected_type_id: u64 = ty.clone().into();
         let expected_type_id = self.type_id_type.const_int(expected_type_id, false);
         let is_type = self.builder.build_int_compare(IntPredicate::EQ, lhs_val.type_id, expected_type_id, "")?;
         let is_type = self.builder.build_cast(InstructionOpcode::ZExt, is_type, self.context.i64_type(), "")?.into_int_value();

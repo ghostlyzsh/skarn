@@ -112,7 +112,7 @@ pub struct Variable {
     pub binding_id: Option<BindingId>,
     pub span: Span,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConcreteTy {
     Void,
     Int,
@@ -120,6 +120,7 @@ pub enum ConcreteTy {
     Text,
     Bool,
     Array,
+    Pointer(Box<ConcreteTy>),
 }
 impl From<ConcreteTy> for u64 {
     fn from(value: ConcreteTy) -> Self {
@@ -130,6 +131,9 @@ impl From<ConcreteTy> for u64 {
             ConcreteTy::Text => 3,
             ConcreteTy::Bool => 4,
             ConcreteTy::Array => 5,
+            ConcreteTy::Pointer(ty) => {
+                0x0000000100000000 + Self::from(*ty)
+            },
         }
     }
 }

@@ -13,6 +13,8 @@ enum {
     TYPE_DOUBLE = 2,
     TYPE_TEXT = 3,
     TYPE_BOOL = 4,
+    TYPE_ARRAY = 5,
+    TYPE_POINTER = 6,
 };
 
 static int64_t as_int64(uint64_t value) {

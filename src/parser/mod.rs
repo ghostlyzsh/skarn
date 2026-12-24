@@ -1,6 +1,6 @@
 use crate::lexer::{Token, TokenKind};
 use crate::lexer::TokenKind::*;
-use crate::parser::ast::{BinOpKind, Block, Call, Effect, Expr, ExprKind, LitKind, NativeFunctionArg, UnOpKind, Variable};
+use crate::parser::ast::{BinOpKind, Block, Call, ConcreteTy, Effect, Expr, ExprKind, LitKind, NativeFunctionArg, UnOpKind, Variable};
 use anyhow::{Error, Result};
 use crate::analysis::typed_ast::CType;
 use crate::span::error::{ErrorKind, PError};
@@ -488,24 +488,42 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
         self.next(); // consume 'typeof'
 
         if let Some(peek) = self.first() && let Ident(ident) = peek.kind {
-            let ty = match ident.as_str() {
-                "void" => ast::ConcreteTy::Void,
-                "int" => ast::ConcreteTy::Int,
-                "double" => ast::ConcreteTy::Double,
-                "text" => ast::ConcreteTy::Text,
-                "bool" => ast::ConcreteTy::Bool,
-                "array" => ast::ConcreteTy::Array,
-                _ => {
-                    return Err(self.error(UnexpectedToken, peek.span, "Expected type after 'typeof'"));
-                }
-            };
-            self.next(); // consume type identifier
+            let ty = self.concrete_ty("Expected type after 'typeof'")?;
+            println!("ty: {:?}", ty);
             Ok(Expr {
                 span: Span::new(expr.span.start, peek.span.end),
                 kind: ExprKind::TypeOf(Box::new(expr), ty),
             })
         } else {
             Err(self.error(UnexpectedToken, Span::at(self.current_pos), "Expected type after 'typeof'"))
+        }
+    }
+    pub fn concrete_ty(&mut self, err: impl AsRef<str>) -> Result<ConcreteTy> {
+        if let Some(peek) = self.first() && let Ident(ident) = peek.kind {
+            let ty = match ident.as_str() {
+                "void" => ConcreteTy::Void,
+                "int" => ConcreteTy::Int,
+                "double" => ConcreteTy::Double,
+                "text" => ConcreteTy::Text,
+                "bool" => ConcreteTy::Bool,
+                "array" => ConcreteTy::Array,
+                "pointer" => {
+                    self.next();
+                    if let Some(peek) = self.first() && let Ident(ident) = peek.kind && ident == "to" {
+                        self.next();
+                        return Ok(ConcreteTy::Pointer(Box::new(self.concrete_ty(err)?)));
+                    } else {
+                        return Err(self.error(UnexpectedToken, Span::at(self.current_pos), "Expected 'to' after 'pointer'"));
+                    }
+                }
+                _ => {
+                    return Err(self.error(UnexpectedToken, peek.span, err.as_ref()));
+                }
+            };
+            self.next();
+            Ok(ty)
+        } else {
+            Err(self.error(UnexpectedToken, Span::at(self.current_pos), err.as_ref()))
         }
     }
     pub fn call_expr(&mut self) -> Result<Expr> {
