@@ -176,6 +176,15 @@ impl TypeChecker {
             }
         } else if typed_lhs.ty == Ty::Any || typed_rhs.ty == Ty::Any {
             Ty::Any
+        } else if typed_lhs.ty == Ty::Int && typed_rhs.ty == Ty::Double || typed_lhs.ty == Ty::Double && typed_rhs.ty == Ty::Int {
+            match *op {
+                ast::BinOpKind::Add | ast::BinOpKind::Sub | ast::BinOpKind::Mul | ast::BinOpKind::Div | ast::BinOpKind::Mod => {
+                    Ty::Double
+                }
+                ast::BinOpKind::Gt | ast::BinOpKind::Lt | ast::BinOpKind::GtEq | ast::BinOpKind::LtEq | ast::BinOpKind::Eq | ast::BinOpKind::Ne => {
+                    Ty::Bool
+                }
+            }
         } else {
             // now we've eliminated the case where neither are Any, or either are Any, so they must be different types
             return Err(PError::new(ErrorKind::TypeMismatch, expr.span, format!("Types do not match: {:?} and {:?}", typed_lhs.ty, typed_rhs.ty)).into());

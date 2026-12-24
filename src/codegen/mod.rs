@@ -266,7 +266,7 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
             let other_bb = self.context.append_basic_block(function, "cast_other");
             let after_bb = self.context.append_basic_block(function, "after");
 
-            let is_str = self.builder.build_int_compare(IntPredicate::EQ, value.type_id, self.type_id_type.const_int(2, false), "is_str")?;
+            let is_str = self.builder.build_int_compare(IntPredicate::EQ, value.type_id, self.type_id_type.const_int(TEXT_ID, false), "is_str")?;
             self.builder.build_conditional_branch(is_str, str_bb, other_bb)?;
 
             self.builder.position_at_end(str_bb);

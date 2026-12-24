@@ -55,6 +55,18 @@ AnyValue dynamic_add(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, u
             return result;
         }
     }
+    if (lhs_type == TYPE_DOUBLE && rhs_type == TYPE_INT) {
+        AnyValue result;
+        result.type = TYPE_DOUBLE;
+        result.value = as_uint64(as_double(lhs_value) + (double) as_int64(rhs_value));
+        return result;
+    }
+    if (lhs_type == TYPE_INT && rhs_type == TYPE_DOUBLE) {
+        AnyValue result;
+        result.type = TYPE_DOUBLE;
+        result.value = as_uint64((double) as_int64(lhs_value) + as_double(rhs_value));
+        return result;
+    }
     AnyValue result;
     result.type = TYPE_VOID;
     result.value = 0;
@@ -74,6 +86,18 @@ AnyValue dynamic_sub(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, u
             result.value = as_uint64_int64(as_int64(lhs_value) - as_int64(rhs_value));
             return result;
         }
+    }
+    if (lhs_type == TYPE_DOUBLE && rhs_type == TYPE_INT) {
+        AnyValue result;
+        result.type = TYPE_DOUBLE;
+        result.value = as_uint64(as_double(lhs_value) - (double) as_int64(rhs_value));
+        return result;
+    }
+    if (lhs_type == TYPE_INT && rhs_type == TYPE_DOUBLE) {
+        AnyValue result;
+        result.type = TYPE_DOUBLE;
+        result.value = as_uint64((double) as_int64(lhs_value) - as_double(rhs_value));
+        return result;
     }
     AnyValue result;
     result.type = TYPE_VOID;
@@ -95,6 +119,18 @@ AnyValue dynamic_mul(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, u
             return result;
         }
     }
+    if (lhs_type == TYPE_DOUBLE && rhs_type == TYPE_INT) {
+        AnyValue result;
+        result.type = TYPE_DOUBLE;
+        result.value = as_uint64(as_double(lhs_value) * (double) as_int64(rhs_value));
+        return result;
+    }
+    if (lhs_type == TYPE_INT && rhs_type == TYPE_DOUBLE) {
+        AnyValue result;
+        result.type = TYPE_DOUBLE;
+        result.value = as_uint64((double) as_int64(lhs_value) * as_double(rhs_value));
+        return result;
+    }
     AnyValue result;
     result.type = TYPE_VOID;
     result.value = 0;
@@ -115,6 +151,18 @@ AnyValue dynamic_div(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, u
             return result;
         }
     }
+    if (lhs_type == TYPE_DOUBLE && rhs_type == TYPE_INT) {
+        AnyValue result;
+        result.type = TYPE_DOUBLE;
+        result.value = as_uint64(as_double(lhs_value) / (double) as_int64(rhs_value));
+        return result;
+    }
+    if (lhs_type == TYPE_INT && rhs_type == TYPE_DOUBLE) {
+        AnyValue result;
+        result.type = TYPE_DOUBLE;
+        result.value = as_uint64((double) as_int64(lhs_value) / as_double(rhs_value));
+        return result;
+    }
     AnyValue result;
     result.type = TYPE_VOID;
     result.value = 0;
@@ -134,6 +182,18 @@ AnyValue dynamic_mod(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, u
             result.value = as_uint64_int64(as_int64(lhs_value) % as_int64(rhs_value));
             return result;
         }
+    }
+    if (lhs_type == TYPE_DOUBLE && rhs_type == TYPE_INT) {
+        AnyValue result;
+        result.type = TYPE_DOUBLE;
+        result.value = as_uint64(__builtin_fmod(as_double(lhs_value), (double) as_int64(rhs_value)));
+        return result;
+    }
+    if (lhs_type == TYPE_INT && rhs_type == TYPE_DOUBLE) {
+        AnyValue result;
+        result.type = TYPE_DOUBLE;
+        result.value = as_uint64(__builtin_fmod((double) as_int64(lhs_value), as_double(rhs_value)));
+        return result;
     }
     AnyValue result;
     result.type = TYPE_VOID;
