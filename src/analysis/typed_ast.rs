@@ -1,7 +1,6 @@
 use std::fmt::Display;
 use std::ops::{Deref, DerefMut};
-use llvm_sys::core::{LLVMDoubleTypeInContext, LLVMFloatTypeInContext, LLVMInt1TypeInContext, LLVMInt64TypeInContext, LLVMPointerTypeInContext, LLVMVoidTypeInContext};
-use llvm_sys::prelude::LLVMTypeRef;
+use inkwell::types::{AnyType, AnyTypeEnum, BasicType, BasicTypeEnum};
 use crate::analysis::BindingId;
 use crate::analysis::ty::Ty;
 use crate::codegen::CodegenContext;
@@ -161,16 +160,16 @@ impl CType {
             _ => None,
         }
     }
-    pub unsafe fn as_llvm_type(&self, context: &mut CodegenContext) -> LLVMTypeRef { unsafe {
+    pub fn as_llvm_type<'ctx, 'a>(&self, context: &mut CodegenContext<'ctx, 'a>) -> Option<BasicTypeEnum<'ctx>> {
         match self {
-            CType::Void => LLVMVoidTypeInContext(context.context),
-            CType::Int => LLVMInt64TypeInContext(context.context),
-            CType::Float => LLVMFloatTypeInContext(context.context),
-            CType::Double => LLVMDoubleTypeInContext(context.context),
-            CType::CString => LLVMPointerTypeInContext(context.context, 0),
-            CType::Bool => LLVMInt1TypeInContext(context.context),
+            CType::Void => None,
+            CType::Int => Some(context.context.i64_type().as_basic_type_enum()),
+            CType::Float => Some(context.context.f32_type().as_basic_type_enum()),
+            CType::Double => Some(context.context.f64_type().as_basic_type_enum()),
+            CType::CString => Some(context.context.ptr_type(inkwell::AddressSpace::default()).as_basic_type_enum()),
+            CType::Bool => Some(context.context.bool_type().as_basic_type_enum()),
         }
-    } }
+    }
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct Variable {

@@ -6,7 +6,7 @@ edition = "2024"
 [dependencies]
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
-llvm-sys = "231.0.3"
+inkwell = { version = "0.11.0", features = ["llvm23-1"] }
 lld_rs = { path = "../lld-rs" }
 
 [profile.dev.package."*"]

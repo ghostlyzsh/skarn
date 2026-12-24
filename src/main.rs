@@ -5,14 +5,15 @@ pub mod codegen;
 pub mod analysis;
 
 use std::ffi::{CStr, CString};
+use std::path::Path;
 use std::process::Output;
 use anyhow::{anyhow, Result};
 use clap::Parser as ClapParser;
-use llvm_sys::analysis::LLVMVerifyModule;
-use llvm_sys::core::{LLVMCreatePassManager, LLVMDisposeMessage, LLVMDumpModule};
-use llvm_sys::target_machine::LLVMTargetMachineEmitToFile;
+use inkwell::context::Context;
+use inkwell::llvm_sys::target_machine::LLVMCodeGenFileType;
+use inkwell::targets::FileType;
 use crate::analysis::resolution::Resolver;
-use crate::codegen::{start_codegen, CodegenContext};
+use crate::codegen::CodegenContext;
 use crate::lexer::tokenize;
 use span::error::PError;
 use crate::parser::Parser;
@@ -135,31 +136,19 @@ fn main() -> Result<()> {
     println!("Finished type checking");
     println!("Typed expressions: {:#?}", typed_exprs);
 
-    let mut codegen_context = CodegenContext::new(source_file);
+    let context = Context::create();
+    let builder = context.create_builder();
+    let module = context.create_module("skarn");
+    let mut codegen_context = CodegenContext::new(source_file, &context, &builder, &module);
 
     let output_path = "output.o";
     unsafe {
-        start_codegen(&mut codegen_context, typed_exprs.clone())?;
+        codegen_context.start_codegen(typed_exprs.clone(), )?;
 
-        LLVMDumpModule(codegen_context.module);
-        let mut error = std::ptr::null_mut();
-        if LLVMVerifyModule(
-            codegen_context.module,
-            llvm_sys::analysis::LLVMVerifierFailureAction::LLVMPrintMessageAction,
-            &mut error,
-        ) != 0 {
-            eprintln!("LLVM module verification failed: {:?}", error);
-            std::process::exit(1);
-        }
+        codegen_context.module.print_to_stderr();
+        codegen_context.module.verify().map_err(|e| anyhow!("LLVM module verification failed: {:?}", e))?;
 
-        LLVMTargetMachineEmitToFile(
-            codegen_context.target_machine,
-            codegen_context.module,
-            CString::new(output_path).unwrap().as_ptr(),
-            llvm_sys::target_machine::LLVMCodeGenFileType::LLVMObjectFile,
-            &mut error,
-        );
-        LLVMDisposeMessage(error);
+        codegen_context.target_machine.write_to_file(codegen_context.module, FileType::Object, Path::new(output_path))?;
     }
 
     let scrt1 = command("gcc", &["-print-file-name=Scrt1.o"])?;

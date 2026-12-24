@@ -1,17 +1,17 @@
 use std::collections::HashMap;
-use std::ffi::c_char;
-use std::mem::forget;
-use llvm_sys::core::*;
-use llvm_sys::prelude::*;
+use std::path::Path;
 use crate::span::SourceFile;
 use anyhow::{anyhow, Result};
-use llvm_sys::bit_reader::LLVMParseBitcodeInContext2;
-use llvm_sys::{LLVMIntPredicate, LLVMMemoryBuffer, LLVMRealPredicate, LLVMTypeKind};
-use llvm_sys::linker::LLVMLinkModules2;
-use llvm_sys::target::{LLVMCopyStringRepOfTargetData, LLVM_InitializeAllAsmParsers, LLVM_InitializeAllAsmPrinters, LLVM_InitializeAllTargetInfos, LLVM_InitializeAllTargetMCs, LLVM_InitializeAllTargets};
-use llvm_sys::target_machine::{LLVMCodeGenOptLevel, LLVMCodeModel, LLVMCreateTargetDataLayout, LLVMCreateTargetMachine, LLVMDisposeTargetMachine, LLVMGetDefaultTargetTriple, LLVMGetTargetFromTriple, LLVMRelocMode, LLVMTargetMachineRef};
+use inkwell::builder::Builder;
+use inkwell::context::Context;
+use inkwell::memory_buffer::MemoryBuffer;
+use inkwell::module::Module;
+use inkwell::{AddressSpace, IntPredicate, OptimizationLevel};
+use inkwell::llvm_sys::core::{LLVMGetCastOpcode};
+use inkwell::targets::{CodeModel, InitializationConfig, RelocMode, Target, TargetMachine};
+use inkwell::types::{AsTypeRef, BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType, IntType, StructType};
+use inkwell::values::{AnyValue as iAnyValue, AnyValueEnum, AsValueRef, BasicValueEnum, CallSiteValue, FunctionValue, InstructionOpcode, IntValue};
 use crate::analysis::BindingId;
-use crate::analysis::ty::Ty;
 use crate::analysis::typed_ast::{BinOpKind, Block, CType, Call, Expr, ExprKind, LitKind, NativeFunctionArg, Variable};
 use crate::parser::ast::EffectArg;
 
@@ -22,108 +22,99 @@ const BOOL_ID: u64 = 3;
 const ARRAY_ID: u64 = 4;
 
 /// AnyValue is essentially a tagged union.
-/// Type ids: 0: Void, 1: Number, 2: Text, 3: Bool
+/// Type ids: 0: Void, 1: Number, 2: Text, 3: Bool, 4: Array
 #[derive(Debug, Clone, Copy)]
-pub struct AnyValue {
-    pub type_id: LLVMValueRef,
-    pub value: LLVMValueRef,
+pub struct AnyValue<'ctx> {
+    pub type_id: IntValue<'ctx>,
+    pub value: IntValue<'ctx>,
 }
-impl AnyValue {
-    pub fn new(type_id: LLVMValueRef, value: LLVMValueRef) -> Self {
+impl<'a> AnyValue<'a> {
+    pub fn new(type_id: IntValue<'a>, value: IntValue<'a>) -> AnyValue<'a> {
         Self { type_id, value }
     }
-    pub fn new_void(context: &mut CodegenContext) -> Self {
-        let void_id = unsafe {
-            LLVMConstInt(LLVMInt64TypeInContext(context.context), 0, LLVMBool::from(false))
-        };
-        let value = unsafe {
-            LLVMConstNull(context.get_type(Ty::Void))
-        };
+    pub fn new_void<'ctx: 'a>(context: &CodegenContext<'ctx, 'a>) -> Self {
+        let void_id = context.type_id_type.const_int(VOID_ID, false);
+        let value = context.context.i64_type().const_int(0, false);
         Self { type_id: void_id, value }
     }
-    pub fn new_number(context: &mut CodegenContext, value: f64) -> Self {
-        let number_id = unsafe {
-            LLVMConstInt(LLVMInt64TypeInContext(context.context), 1, LLVMBool::from(false))
-        };
-        let value = unsafe {
-            LLVMConstBitCast(LLVMConstReal(context.get_type(Ty::Number), value), context.value_type)
-        };
+    pub fn new_number<'ctx: 'a>(context: &CodegenContext<'ctx, 'a>, value: f64) -> AnyValue<'a> {
+        let number_id = context.type_id_type.const_int(NUMBER_ID, false);
+        let value = context.value_type.const_int(value.to_bits(), false);
         Self { type_id: number_id, value }
     }
-    pub fn new_text(context: &mut CodegenContext, value: &String) -> Self {
-        let text_id = unsafe {
-            LLVMConstInt(LLVMInt64TypeInContext(context.context), 2, LLVMBool::from(true))
-        };
-        let value = unsafe {
-            let c_string = value.as_bytes();
-            let global_var = LLVMAddGlobal(context.module, LLVMArrayType2(LLVMInt8TypeInContext(context.context), c_string.len() as u64), c".str".as_ptr());
-            LLVMSetInitializer(global_var, LLVMConstArray2(LLVMInt8TypeInContext(context.context),
-                                                           c_string.iter().map(|c| LLVMConstInt(LLVMInt8TypeInContext(context.context), *c as u64, 0)).collect::<Vec<_>>().as_mut_ptr(),
-                                                           value.len() as u64));
-            LLVMSetGlobalConstant(global_var, LLVMBool::from(true));
-            LLVMConstPointerCast(global_var, context.value_type)
+    pub fn new_text<'ctx: 'a>(context: &CodegenContext<'ctx, 'a>, value: &String) -> AnyValue<'a> {
+        let text_id = context.type_id_type.const_int(TEXT_ID, false);
+        let value = {
+            let global_var = context.module.add_global(context.context.i8_type().array_type(value.len() as u32), None, ".str");
+            global_var.set_initializer(&context.context.i8_type().const_array(&value.as_bytes().iter().map(|c| context.context.i8_type().const_int(*c as u64, false)).collect::<Vec<_>>()));
+            global_var.set_constant(true);
+            global_var.as_pointer_value().const_to_int(context.value_type)
         };
         Self { type_id: text_id, value }
     }
-    pub fn new_bool(context: &mut CodegenContext, value: bool) -> Self {
-        let bool_id = unsafe {
-            LLVMConstInt(LLVMInt64TypeInContext(context.context), 3, LLVMBool::from(false))
-        };
-        let value = unsafe {
-            LLVMConstInt(LLVMInt64TypeInContext(context.context), if value { 1 } else { 0 }, LLVMBool::from(false))
-        };
+    pub fn new_bool<'ctx: 'a>(context: &CodegenContext<'ctx, 'a>, value: bool) -> AnyValue<'a> {
+        let bool_id = context.type_id_type.const_int(BOOL_ID, false);
+        let value = context.value_type.const_int(if value { 1 } else { 0 }, false);
         Self { type_id: bool_id, value }
     }
-    pub fn new_array(context: &mut CodegenContext, size: usize) -> Self {
-        let type_id = unsafe {
-            LLVMConstInt(LLVMInt64TypeInContext(context.context), ARRAY_ID, LLVMBool::from(false))
-        };
+    pub fn new_array<'ctx: 'a>(context: &CodegenContext<'ctx, 'a>, size: usize) -> AnyValue<'a> {
+        let type_id = context.type_id_type.const_int(ARRAY_ID, false);
         let value = unsafe {
-            let (malloc_ty, malloc) = get_malloc(context);
-            LLVMBuildCall2(context.builder, malloc_ty, malloc,
-                           [LLVMConstInt(LLVMInt64TypeInContext(context.context), (size * size_of::<usize>()) as u64, 0)].as_mut_ptr(),
-                           1, c"".as_ptr())
+            let int_type = context.context.i64_type();
+            let malloc = context.get_malloc();
+            let list_ptr = context.builder.build_call(
+                malloc,
+                &[int_type.const_int((size * size_of::<usize>()) as u64, false).into()],
+                "",
+            ).unwrap();
+            let list = context.get_list_ty().const_named_struct(&[int_type.const_int(size as u64, false).into(), list_ptr.try_as_basic_value().unwrap_basic()]);
+            let ptr_to_list = context.builder.build_call(
+                malloc,
+                &[list.get_type().size_of().unwrap().into()],
+                "list_alloc",
+            ).unwrap();
+            let list_ptr = context.builder.build_gep(
+                list.get_type(),
+                ptr_to_list.as_any_value_enum().into_pointer_value(),
+                &[context.context.i64_type().const_int(0, false)],
+                "",
+            ).unwrap();
+            context.builder.build_store(list_ptr, list).unwrap();
+            context.builder.build_ptr_to_int(ptr_to_list.as_any_value_enum().into_pointer_value(), context.context.i64_type(), "").unwrap()
         };
         Self {
             type_id,
             value,
         }
     }
-    pub fn new_from_value(context: &mut CodegenContext, ctype: CType, value: LLVMValueRef) -> Self { unsafe {
+    pub fn new_from_value<'ctx: 'a>(context: &mut CodegenContext<'ctx, 'a>, ctype: CType, value: AnyValueEnum<'a>) -> Result<AnyValue<'a>> { unsafe {
         match ctype {
             CType::Void => {
-                Self::new(LLVMConstInt(LLVMInt64TypeInContext(context.context), 0, LLVMBool::from(false)),
-                    LLVMConstNull(context.get_type(Ty::Void)))
+                Ok(Self::new_void(context))
             }
             CType::Int => {
-                Self::new(LLVMConstInt(LLVMInt64TypeInContext(context.context), 1, LLVMBool::from(false)),
-                    LLVMBuildBitCast(context.builder, value, context.value_type, c"cast_int".as_ptr()))
+                Ok(Self::new(context.context.i64_type().const_int(1, false),
+                          context.builder.build_bit_cast(BasicValueEnum::try_from(value).unwrap(), context.value_type, "cast_int")?.into_int_value()))
             }
             CType::Float => {
-                Self::new(LLVMConstInt(LLVMInt64TypeInContext(context.context), 1, LLVMBool::from(false)),
-                    LLVMBuildBitCast(context.builder, value, context.value_type, c"cast_float".as_ptr()))
+                Ok(Self::new(context.context.i64_type().const_int(1, false),
+                             context.builder.build_bit_cast(BasicValueEnum::try_from(value).unwrap(), context.value_type, "cast_float")?.into_int_value()))
             }
             CType::Double => {
-                Self::new(LLVMConstInt(LLVMInt64TypeInContext(context.context), 1, LLVMBool::from(false)),
-                    LLVMBuildBitCast(context.builder, value, context.value_type, c"cast_double".as_ptr()))
+                Ok(Self::new(context.context.i64_type().const_int(1, false),
+                             context.builder.build_bit_cast(BasicValueEnum::try_from(value).unwrap(), context.value_type, "cast_double")?.into_int_value()))
             }
             CType::CString => {
-                Self::new(LLVMConstInt(LLVMInt64TypeInContext(context.context), 2, LLVMBool::from(false)),
-                    LLVMBuildPtrToInt(context.builder, value, context.value_type, c"cast_cstring".as_ptr()))
+                Ok(Self::new(context.context.i64_type().const_int(2, false),
+                          context.builder.build_ptr_to_int(value.into_pointer_value(), context.value_type, "cast_cstring")?))
             }
             CType::Bool => {
-                Self::new(LLVMConstInt(LLVMInt64TypeInContext(context.context), 3, LLVMBool::from(false)),
-                    LLVMBuildCast(context.builder, LLVMGetCastOpcode(value, 0, context.value_type, 0),
-                                  value, context.value_type, c"cast_bool".as_ptr()))
+                Ok(Self::new(context.context.i64_type().const_int(3, false),
+                             context.builder.build_cast(LLVMGetCastOpcode(value.as_value_ref(), 0, context.value_type.as_type_ref(), 0).into(),
+                                                        BasicValueEnum::try_from(value).unwrap(), context.value_type, "cast_bool")?.into_int_value()))
             }
         }
     } }
-    pub fn as_llvm(&self, context: &CodegenContext) -> LLVMValueRef {
-        unsafe {
-            let any_struct = LLVMConstStructInContext(context.context, [self.type_id, self.value].as_mut_ptr(), 2, LLVMBool::from(false));
-            any_struct
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
@@ -141,545 +132,487 @@ pub enum RuntimeFunction {
     DynamicNe,
 }
 
-#[derive(Debug, Clone)]
-pub struct CodegenContext {
+#[derive(Debug)]
+pub struct CodegenContext<'ctx, 'a> {
     pub source_file: SourceFile,
-    pub context: LLVMContextRef,
-    pub builder: LLVMBuilderRef,
-    pub module: LLVMModuleRef,
-    pub runtime_module: LLVMModuleRef,
-    pub target_machine: LLVMTargetMachineRef,
+    pub context: &'ctx Context,
+    pub builder: &'a Builder<'ctx>,
+    pub module: &'a Module<'ctx>,
+    pub runtime_module: Module<'ctx>,
+    pub target_machine: TargetMachine,
 
-    pub type_id_type: LLVMTypeRef,
-    pub value_type: LLVMTypeRef,
-    pub named_values: HashMap<BindingId, (String, AnyValue)>,
-    pub types: HashMap<Ty, LLVMTypeRef>,
-    pub runtime_functions: HashMap<RuntimeFunction, LLVMValueRef>,
+    pub type_id_type: IntType<'ctx>,
+    pub value_type: IntType<'ctx>,
+    pub named_values: HashMap<BindingId, (String, AnyValue<'a>)>,
+    pub list_ty: Option<StructType<'ctx>>,
+    pub runtime_functions: HashMap<RuntimeFunction, FunctionValue<'ctx>>,
 }
-impl CodegenContext {
-    pub fn new(source_file: SourceFile) -> Self {
-        let context = unsafe { LLVMContextCreate() };
-        let builder = unsafe { LLVMCreateBuilderInContext(context) };
-        let module = unsafe { LLVMModuleCreateWithNameInContext(c"skarn".as_ptr(), context) };
-        let type_id_type = unsafe { LLVMInt64TypeInContext(context) };
-        let value_type = unsafe { LLVMInt64TypeInContext(context) };
+impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
+    pub fn new(source_file: SourceFile, context: &'ctx Context, builder: &'a Builder<'ctx>, module: &'a Module<'ctx>) -> Self {
+        let type_id_type = context.i64_type();
+        let value_type = context.i64_type();
 
-        let target_triple = unsafe { LLVMGetDefaultTargetTriple() };
-        unsafe {
-            LLVM_InitializeAllTargetInfos();
-            LLVM_InitializeAllTargets();
-            LLVM_InitializeAllTargetMCs();
-            LLVM_InitializeAllAsmParsers();
-            LLVM_InitializeAllAsmPrinters();
-        }
-        let mut target = std::ptr::null_mut();
-        let target_machine = unsafe {
-            let mut error = std::ptr::null_mut();
-            if LLVMGetTargetFromTriple(target_triple, &mut target, &mut error) == 1 {
-                eprintln!("Couldn't get target from triple: {:?}", error);
-                std::process::exit(1);
-            }
-            let target_machine = LLVMCreateTargetMachine(target, target_triple, c"generic".as_ptr(), c"".as_ptr(),
-                LLVMCodeGenOptLevel::LLVMCodeGenLevelNone, LLVMRelocMode::LLVMRelocPIC, LLVMCodeModel::LLVMCodeModelDefault);
-            LLVMDisposeMessage(error);
-            target_machine
-        };
-        unsafe {
-            LLVMSetTarget(module, target_triple);
-            LLVMSetDataLayout(module, LLVMCopyStringRepOfTargetData(LLVMCreateTargetDataLayout(target_machine)));
-        }
+        let target_triple = TargetMachine::get_default_triple();
+        Target::initialize_all(&InitializationConfig::default());
+        let target = Target::from_triple(&target_triple).unwrap();
+        let target_machine = target.create_target_machine(
+            &target_triple,
+            "generic",
+            "",
+            OptimizationLevel::None,
+            RelocMode::PIC,
+            CodeModel::Default,
+        ).unwrap();
+        module.set_triple(&target_triple);
+        module.set_data_layout(&target_machine.get_target_data().get_data_layout());
 
-        let (bitcode_buffer, message) = unsafe {
-            let mut buffer = LLVMMemoryBufferRef::default();
-            let mut message = std::ptr::null_mut();
-            let result = LLVMCreateMemoryBufferWithContentsOfFile((env!("OUT_DIR").to_string() + "/runtime.bc\0").as_ptr() as *const i8, &mut buffer, &mut message);
-            if result != 0 {
-                panic!("Failed to load runtime bitcode: {:?}", std::ffi::CStr::from_ptr(message));
-            }
-            LLVMDisposeMessage(message);
-            (buffer, message)
-        };
-        let runtime_module = unsafe {
-            let mut module = std::ptr::null_mut();
-            LLVMParseBitcodeInContext2(context, bitcode_buffer, &mut module);
-            module
-        };
-        unsafe {
-            LLVMLinkModules2(module, runtime_module);
-        }
+        let bitcode_buffer = MemoryBuffer::create_from_file(Path::new(&(env!("OUT_DIR").to_string() + "/runtime.bc"))).unwrap();
+        let runtime_module = context.create_module_from_ir(bitcode_buffer).unwrap();
+        module.link_in_module(runtime_module.clone()).unwrap();
         Self {
             source_file,
             context,
-            builder,
-            module,
+            builder: &builder,
+            module: &module,
             runtime_module,
             target_machine,
             type_id_type,
             value_type,
             named_values: HashMap::new(),
-            types: HashMap::new(),
+            list_ty: None,
             runtime_functions: HashMap::new(),
         }
     }
-    pub fn get_type(&mut self, ty: Ty) -> LLVMTypeRef {
-        if let Some(llvm_ty) = self.types.get(&ty) {
-            *llvm_ty
-        } else {
-            let llvm_ty = match ty {
-                Ty::Void => unsafe { LLVMVoidTypeInContext(self.context) },
-                Ty::Number => unsafe { LLVMDoubleTypeInContext(self.context) },
-                Ty::Text => unsafe { LLVMPointerTypeInContext(self.context, 0) },
-                Ty::Bool => unsafe { LLVMInt8TypeInContext(self.context) },
-                Ty::Any => unsafe {
-                    LLVMStructTypeInContext(self.context, [self.type_id_type, self.value_type].as_mut_ptr(), 2, LLVMBool::from(false))
-                },
-            };
-            self.types.insert(ty, llvm_ty);
-            llvm_ty
-        }
-    }
-    pub fn get_runtime_function(&mut self, func: RuntimeFunction) -> LLVMValueRef {
+    pub fn get_runtime_function(&mut self, func: RuntimeFunction) -> FunctionValue<'ctx> {
         if let Some(llvm_func) = self.runtime_functions.get(&func) {
             *llvm_func
         } else {
-            let llvm_func = unsafe {
+            let llvm_func = {
                 let func_name = match func {
-                    RuntimeFunction::DynamicAdd => c"dynamic_add",
-                    RuntimeFunction::DynamicSub => c"dynamic_sub",
-                    RuntimeFunction::DynamicMul => c"dynamic_mul",
-                    RuntimeFunction::DynamicDiv => c"dynamic_div",
-                    RuntimeFunction::DynamicMod => c"dynamic_mod",
-                    RuntimeFunction::DynamicGt => c"dynamic_gt",
-                    RuntimeFunction::DynamicLt => c"dynamic_lt",
-                    RuntimeFunction::DynamicGtEq => c"dynamic_gteq",
-                    RuntimeFunction::DynamicLtEq => c"dynamic_lteq",
-                    RuntimeFunction::DynamicEq => c"dynamic_eq",
-                    RuntimeFunction::DynamicNe => c"dynamic_ne",
+                    RuntimeFunction::DynamicAdd => "dynamic_add",
+                    RuntimeFunction::DynamicSub => "dynamic_sub",
+                    RuntimeFunction::DynamicMul => "dynamic_mul",
+                    RuntimeFunction::DynamicDiv => "dynamic_div",
+                    RuntimeFunction::DynamicMod => "dynamic_mod",
+                    RuntimeFunction::DynamicGt => "dynamic_gt",
+                    RuntimeFunction::DynamicLt => "dynamic_lt",
+                    RuntimeFunction::DynamicGtEq => "dynamic_gteq",
+                    RuntimeFunction::DynamicLtEq => "dynamic_lteq",
+                    RuntimeFunction::DynamicEq => "dynamic_eq",
+                    RuntimeFunction::DynamicNe => "dynamic_ne",
                 };
-                LLVMGetNamedFunction(self.module, func_name.as_ptr())
+                self.module.get_function(func_name).unwrap()
             };
             self.runtime_functions.insert(func, llvm_func);
             llvm_func
         }
     }
-}
-impl Drop for CodegenContext {
-    fn drop(&mut self) {
+    pub fn get_list_ty(&self) -> StructType<'ctx> {
+        self.list_ty.unwrap_or({
+            let list = self.context.opaque_struct_type(".list");
+            list.set_body(&[self.context.i64_type().as_basic_type_enum(), self.context.ptr_type(AddressSpace::default()).as_basic_type_enum()], false);
+            list
+        })
+    }
+
+    pub fn get_malloc(&self) -> FunctionValue<'ctx> {
+        let function = self.module.get_function("malloc").unwrap_or({
+            let function_ty = self.context.ptr_type(AddressSpace::default())
+                .fn_type(&[self.context.i64_type().into()], false);
+            self.module.add_function("malloc", function_ty, None)
+        });
+        function
+    }
+
+    pub fn cast_value(&mut self, value: AnyValue<'a>, target_llvm_type: BasicTypeEnum<'a>) -> Result<AnyValue<'a>> {
         unsafe {
-            LLVMDisposeBuilder(self.builder);
-            LLVMDisposeModule(self.module);
-            LLVMContextDispose(self.context);
-            LLVMDisposeTargetMachine(self.target_machine);
+            if target_llvm_type.is_pointer_type() {
+                //let value_value = self.builder.build_int_to_ptr(value.value, target_llvm_type.into_pointer_type(), "cast_to_ptr")?;
+                return Ok(AnyValue { type_id: value.type_id, value: value.value });
+            }
+
+            let function = self.builder.get_insert_block().unwrap().get_parent().unwrap();
+            let str_bb = self.context.append_basic_block(function, "cast_str");
+            let other_bb = self.context.append_basic_block(function, "cast_other");
+            let after_bb = self.context.append_basic_block(function, "after");
+
+            let is_str = self.builder.build_int_compare(IntPredicate::EQ, value.type_id, self.type_id_type.const_int(2, false), "is_str")?;
+            self.builder.build_conditional_branch(is_str, str_bb, other_bb)?;
+
+            self.builder.position_at_end(str_bb);
+            let str_cast = self.builder.build_cast(LLVMGetCastOpcode(value.value.as_value_ref(), 0, target_llvm_type.as_type_ref(), 0).into(),
+                                         value.value, target_llvm_type, "cast_str")?;
+            self.builder.build_unconditional_branch(after_bb)?;
+            let str_bb = self.builder.get_insert_block().unwrap();
+
+            self.builder.position_at_end(other_bb);
+            let other_cast = self.builder.build_bit_cast(value.value, target_llvm_type, "cast_other")?;
+            self.builder.build_unconditional_branch(after_bb)?;
+            let other_bb = self.builder.get_insert_block().unwrap();
+
+            self.builder.position_at_end(after_bb);
+            let phi = self.builder.build_phi(target_llvm_type, "cast_phi")?;
+            phi.add_incoming(&[(&str_cast, str_bb), (&other_cast, other_bb)]);
+
+            Ok(AnyValue { type_id: value.type_id, value: phi.as_basic_value().into_int_value() })
         }
     }
-}
 
-pub fn get_malloc(context: &mut CodegenContext) -> (LLVMTypeRef, LLVMValueRef) { unsafe {
-    let mut function = LLVMGetNamedFunction(context.module, c"malloc".as_ptr());
-    if function.is_null() {
-        let function_ty = LLVMFunctionType(LLVMPointerTypeInContext(context.context, 0),
-                                           vec![LLVMInt64TypeInContext(context.context)].as_mut_ptr(), 1, 0);
-        function = LLVMAddFunction(context.module, c"malloc".as_ptr(), function_ty);
+    // &CodegenContext reference is necessary to prevent double frees
+    pub fn start_codegen(&mut self, exprs: Vec<Expr>) -> Result<FunctionValue> {
+        let function_type = self.context.void_type().fn_type(&[], false);
+        let main = self.module.add_function(".main", function_type, None);
+
+        let bb = self.context.append_basic_block(main, "entry");
+        self.builder.position_at_end(bb);
+
+        for expr in exprs {
+            self.match_expr(&expr)?;
+        }
+
+        self.builder.build_return(None)?;
+
+        Ok(main)
     }
-    (LLVMGlobalGetValueType(function), function)
-} }
+    pub fn match_expr(&mut self, expr: &Expr) -> Result<AnyValue<'a>> {
+        match &expr.kind {
+            ExprKind::BinOp(kind, lhs, rhs) => {
+                self.bin_op(expr, kind, lhs, rhs)
+            }
+            ExprKind::Literal(lit) => {
+                self.literal(expr, lit)
+            }
 
-pub fn emit_runtime_call(context: &mut CodegenContext, func: RuntimeFunction, args: &[AnyValue]) -> Result<AnyValue> { unsafe {
-    let llvm_func = context.get_runtime_function(func);
-    let llvm_func_type = LLVMGlobalGetValueType(llvm_func);
-    LLVMBuildCall2(context.builder, llvm_func_type, llvm_func, args.as_ptr() as *mut LLVMValueRef, args.len() as u32, c"".as_ptr());
-    let type_id = LLVMBuildExtractValue(context.builder, llvm_func, 0, c"".as_ptr());
-    let result = LLVMBuildExtractValue(context.builder, llvm_func, 1, c"".as_ptr());
-    Ok(AnyValue { type_id, value: result })
-} }
-pub fn cast_value(context: &mut CodegenContext, value: AnyValue, target_llvm_type: LLVMTypeRef) -> Result<AnyValue> { unsafe {
-    if target_llvm_type == LLVMPointerTypeInContext(context.context, 0) {
-        let value_value = LLVMBuildIntToPtr(context.builder, value.value, target_llvm_type, c"cast_to_ptr".as_ptr());
-        return Ok(AnyValue { type_id: value.type_id, value: value_value, });
-    }
-
-    let function = LLVMGetBasicBlockParent(LLVMGetInsertBlock(context.builder));
-    let str_bb = LLVMAppendBasicBlockInContext(context.context, function, c"cast_str".as_ptr());
-    let other_bb = LLVMCreateBasicBlockInContext(context.context, c"cast_other".as_ptr());
-    let after_bb = LLVMCreateBasicBlockInContext(context.context, c"after".as_ptr());
-
-    let is_str = LLVMBuildICmp(context.builder, LLVMIntPredicate::LLVMIntEQ, value.type_id, LLVMConstInt(context.type_id_type, 2, 0), c"is_str".as_ptr());
-    LLVMBuildCondBr(context.builder, is_str, str_bb, other_bb);
-
-    LLVMPositionBuilderAtEnd(context.builder, str_bb);
-    let str_cast = LLVMBuildCast(context.builder, LLVMGetCastOpcode(value.value, 0, target_llvm_type, 0),
-                                 value.value, target_llvm_type, c"cast_str".as_ptr());
-    LLVMBuildBr(context.builder, after_bb);
-    let str_bb = LLVMGetInsertBlock(context.builder);
-
-    LLVMAppendExistingBasicBlock(function, other_bb);
-    LLVMPositionBuilderAtEnd(context.builder, other_bb);
-    let other_cast = LLVMBuildBitCast(context.builder, value.value, target_llvm_type, c"cast_other".as_ptr());
-    LLVMBuildBr(context.builder, after_bb);
-    let other_bb = LLVMGetInsertBlock(context.builder);
-
-    LLVMAppendExistingBasicBlock(function, after_bb);
-    LLVMPositionBuilderAtEnd(context.builder, after_bb);
-    let phi = LLVMBuildPhi(context.builder, target_llvm_type, c"cast_phi".as_ptr());
-    LLVMAddIncoming(phi, [str_cast, other_cast].as_mut_ptr(), [str_bb, other_bb].as_mut_ptr(), 2);
-
-    Ok(AnyValue { type_id: value.type_id, value: phi })
-} }
-
-// &CodegenContext reference is necessary to prevent double frees
-pub fn start_codegen(context: &mut CodegenContext, exprs: Vec<Expr>) -> Result<LLVMValueRef> { unsafe {
-    let void = LLVMVoidTypeInContext(context.context);
-    let function_type = LLVMFunctionType(void, std::ptr::null_mut(), 0, LLVMBool::from(false));
-    let main = LLVMAddFunction(context.module, c"main".as_ptr(), function_type);
-
-    let bb = LLVMAppendBasicBlockInContext(context.context, main, c"entry".as_ptr());
-    LLVMPositionBuilderAtEnd(context.builder, bb);
-
-    for expr in exprs {
-        match_expr(context, &expr)?;
-    }
-
-    LLVMBuildRetVoid(context.builder);
-
-    Ok(main)
-} }
-pub fn match_expr(context: &mut CodegenContext, expr: &Expr) -> Result<AnyValue> {
-    match &expr.kind {
-        ExprKind::BinOp(kind, lhs, rhs) => {
-            bin_op(context, expr, kind, lhs, rhs)
-        }
-        ExprKind::Literal(lit) => {
-            literal(context, expr, lit)
-        }
-        ExprKind::Subscript(lhs, index) => {
-            subscript(context, lhs, index)
-        }
-        ExprKind::Array(exprs) => {
-            array(context, exprs)
-        }
-        ExprKind::If(cond, then, else_expr) => {
-            if_stmt(context, cond, then, else_expr.as_deref())
-        }
-        ExprKind::While(cond, block) => {
-            while_stmt(context, cond, block)
-        }
-        ExprKind::Set(variable, value) => {
-            set_expr(context, expr, variable, value)
-        }
-        ExprKind::Variable(variable) => {
-            emit_variable(context, expr, variable)
-        }
-        ExprKind::Group(inner) => {
-            match_expr(context, inner)
-        }
-        ExprKind::Effect(name, args, block) => {
-            effect_decl(context, name, args, block)
-        }
-        ExprKind::EffectCall(name, args) => {
-            effect_call(context, name, args)
-        }
-        ExprKind::NativeFunction(name, binding_id, args, is_variadic, return_type) => {
-            native_function(context, name, binding_id, args, *is_variadic, *return_type)
-        }
-        ExprKind::Call(call) => {
-            emit_call(context, expr, call)
-        }
-        _ => {
-            Err(anyhow::anyhow!("Unimplemented expression"))
-        }
-    }
-}
-
-pub fn effect_decl(context: &mut CodegenContext, name: &String, args: &Vec<EffectArg>, block: &Block) -> Result<AnyValue> { unsafe {
-    // For now, just emit the block of the effect
-    let orig_bb = LLVMGetInsertBlock(context.builder);
-
-    let mut param_types = args.iter().map(|_| [context.type_id_type, context.value_type]).flatten().collect::<Vec<_>>();
-    let function_type = LLVMFunctionType(LLVMVoidTypeInContext(context.context),
-                                         param_types.as_mut_ptr(), param_types.len() as u32, LLVMBool::from(false));
-    let function = LLVMAddFunction(context.module, (name.clone() + "\0").as_ptr() as *const i8,
-        function_type);
-    let bb = LLVMAppendBasicBlockInContext(context.context, function, c"entry".as_ptr());
-
-    LLVMPositionBuilderAtEnd(context.builder, bb);
-    for arg in args {
-        let type_alloca = LLVMBuildAlloca(context.builder, context.type_id_type, (arg.name.clone() + ".type\0").as_ptr() as *const i8);
-        LLVMBuildStore(context.builder, LLVMGetParam(function, 0), type_alloca);
-        let value_alloca = LLVMBuildAlloca(context.builder, context.value_type, (arg.name.clone() + ".value\0").as_ptr() as *const i8);
-        LLVMBuildStore(context.builder, LLVMGetParam(function, 1), value_alloca);
-        context.named_values.insert(arg.binding_id.unwrap(), (arg.name.clone(), AnyValue::new(type_alloca, value_alloca)));
-    }
-    emit_block(context, block)?;
-    LLVMBuildRetVoid(context.builder);
-    LLVMPositionBuilderAtEnd(context.builder, orig_bb);
-    Ok(AnyValue::new_void(context))
-} }
-
-pub fn effect_call(context: &mut CodegenContext, name: &String, args: &Vec<Expr>) -> Result<AnyValue> { unsafe {
-    let function = LLVMGetNamedFunction(context.module, (name.clone() + "\0").as_ptr() as *const i8);
-
-    let mut value_args = Vec::with_capacity(args.len() * 2);
-    for arg in args {
-        let value = match_expr(context, arg)?;
-        value_args.push(value.type_id);
-        value_args.push(value.value);
-    }
-    LLVMBuildCall2(context.builder, LLVMGlobalGetValueType(function), function,
-        value_args.as_mut_ptr(), value_args.len() as u32, c"".as_ptr());
-
-    Ok(AnyValue::new_void(context))
-} }
-pub fn native_function(context: &mut CodegenContext, name: &String, _binding_id: &BindingId, args: &Vec<NativeFunctionArg>, is_variadic: bool, return_type: CType) -> Result<AnyValue> { unsafe {
-    let args = args.iter().map(|arg|
-        (arg.name.clone(), arg.ctype.as_llvm_type(context))).collect::<Vec<_>>();
-    let (_, arg_types): (Vec<_>, Vec<_>) = args.into_iter().unzip();
-    let function_type = LLVMFunctionType(return_type.as_llvm_type(context),
-                                         arg_types.as_ptr() as *mut LLVMTypeRef, arg_types.len() as u32,
-                                         LLVMBool::from(is_variadic));
-    let function = LLVMAddFunction(context.module, (name.clone() + "\0").as_ptr() as *const i8,
-        function_type);
-
-    Ok(AnyValue::new_void(context))
-} }
-
-pub fn if_stmt(context: &mut CodegenContext, cond: &Expr, then: &Block, else_expr: Option<&Expr>) -> Result<AnyValue> { unsafe {
-    let cond_val = match_expr(context, cond)?;
-
-    let function = LLVMGetBasicBlockParent(LLVMGetInsertBlock(context.builder));
-    let type_error_bb = LLVMAppendBasicBlockInContext(context.context, function, c"type_error".as_ptr());
-    let condition_bb = LLVMCreateBasicBlockInContext(context.context, c"condition".as_ptr());
-    let then_bb = LLVMCreateBasicBlockInContext(context.context, c"then".as_ptr());
-    let else_bb = LLVMCreateBasicBlockInContext(context.context, c"else".as_ptr());
-    let merge_bb = LLVMCreateBasicBlockInContext(context.context, c"ifcont".as_ptr());
-
-    let type_check = LLVMBuildICmp(context.builder, LLVMIntPredicate::LLVMIntNE, cond_val.type_id, LLVMConstInt(context.type_id_type, 3, 0), c"ifcond".as_ptr());
-    LLVMBuildCondBr(context.builder, type_check, type_error_bb, condition_bb);
-    LLVMPositionBuilderAtEnd(context.builder, type_error_bb);
-    let type_check_func = LLVMGetNamedFunction(context.module, c"expected_bool".as_ptr());
-    let type_check_func_type = LLVMGlobalGetValueType(type_check_func);
-    LLVMBuildCall2(context.builder, type_check_func_type, type_check_func, [cond_val.type_id].as_mut_ptr(), 1, c"".as_ptr());
-    LLVMBuildUnreachable(context.builder);
-
-    LLVMAppendExistingBasicBlock(function, condition_bb);
-    LLVMPositionBuilderAtEnd(context.builder, condition_bb);
-
-    let casted_cond = LLVMBuildCast(context.builder, LLVMGetCastOpcode(cond_val.value, 0, LLVMInt1TypeInContext(context.context), 0),
-                  cond_val.value, LLVMInt1TypeInContext(context.context), c"ifcond".as_ptr());
-    LLVMBuildCondBr(context.builder, casted_cond, then_bb, else_bb);
-
-    LLVMAppendExistingBasicBlock(function, then_bb);
-    LLVMPositionBuilderAtEnd(context.builder, then_bb);
-    let then_val = emit_block(context, then)?;
-    LLVMBuildBr(context.builder, merge_bb);
-    let then_bb = LLVMGetInsertBlock(context.builder);
-
-    LLVMAppendExistingBasicBlock(function, else_bb);
-    LLVMPositionBuilderAtEnd(context.builder, else_bb);
-    let else_val = if let Some(else_expr) = else_expr {
-        match &else_expr.kind {
-            ExprKind::Block(else_block) => {
-                emit_block(context, else_block)?
+            ExprKind::Subscript(lhs, index) => {
+                self.subscript(lhs, index)
+            }
+            ExprKind::Array(exprs) => {
+                self.array(exprs)
             }
             ExprKind::If(cond, then, else_expr) => {
-                if_stmt(context, &cond, &then, else_expr.as_deref())?
+                self.if_stmt(cond, then, else_expr.as_deref())
+            }
+            ExprKind::While(cond, block) => {
+                self.while_stmt(cond, block)
+            }
+            ExprKind::Set(variable, value) => {
+                self.set_expr(expr, variable, value)
+            }
+            ExprKind::Variable(variable) => {
+                self.emit_variable(expr, variable)
+            }
+            ExprKind::Group(inner) => {
+                self.match_expr(inner)
+            }
+            ExprKind::Effect(name, args, block) => {
+                self.effect_decl(name, args, block)
+            }
+            ExprKind::EffectCall(name, args) => {
+                self.effect_call(name, args)
+            }
+            ExprKind::NativeFunction(name, binding_id, args, is_variadic, return_type) => {
+                self.native_function(name, binding_id, args, *is_variadic, *return_type)
+            }
+            ExprKind::Call(call) => {
+                self.emit_call(expr, call)
             }
             _ => {
-                return Err(anyhow!("Found unexpected expression in else branch: {:?}", else_expr.kind));
+                Err(anyhow::anyhow!("Unimplemented expression"))
             }
         }
-    } else {
-        AnyValue::new_void(context)
-    };
-    LLVMBuildBr(context.builder, merge_bb);
-    let else_bb = LLVMGetInsertBlock(context.builder);
-
-    LLVMAppendExistingBasicBlock(function, merge_bb);
-    LLVMPositionBuilderAtEnd(context.builder, merge_bb);
-    let type_phi_node = LLVMBuildPhi(context.builder, context.type_id_type, c"iftmp.type".as_ptr());
-    //let value_phi_node = LLVMBuildPhi(context.builder, context.get_type(Ty::Void), c"".as_ptr());
-    LLVMAddIncoming(type_phi_node, [then_val.type_id, else_val.type_id].as_mut_ptr(), [then_bb, else_bb].as_mut_ptr(), 2);
-    //LLVMAddIncoming(value_phi_node, [then_val.value, else_val.value].as_mut_ptr(), [then_bb, else_bb].as_mut_ptr(), 2);
-    Ok(AnyValue { type_id: type_phi_node, value: LLVMConstNull(context.get_type(Ty::Void)) })
-} }
-pub fn while_stmt(context: &mut CodegenContext, cond: &Expr, then: &Block) -> Result<AnyValue> { unsafe {
-    let function = LLVMGetBasicBlockParent(LLVMGetInsertBlock(context.builder));
-    let while_start_bb = LLVMAppendBasicBlockInContext(context.context, function, c"whilestart".as_ptr());
-    
-    LLVMBuildBr(context.builder, while_start_bb);
-    LLVMPositionBuilderAtEnd(context.builder, while_start_bb);
-    let cond_val = match_expr(context, cond)?;
-
-    let type_error_bb = LLVMCreateBasicBlockInContext(context.context, c"typeerror".as_ptr());
-    let cond_bb = LLVMCreateBasicBlockInContext(context.context, c"whilecond".as_ptr());
-    let body_bb = LLVMCreateBasicBlockInContext(context.context, c"whilebody".as_ptr());
-    let after_bb = LLVMCreateBasicBlockInContext(context.context, c"whilecont".as_ptr());
-
-    let type_check = LLVMBuildICmp(context.builder, LLVMIntPredicate::LLVMIntNE, cond_val.type_id, LLVMConstInt(context.type_id_type, BOOL_ID, 0), c"whilecond".as_ptr());
-    LLVMBuildCondBr(context.builder, type_check, type_error_bb, cond_bb);
-    LLVMAppendExistingBasicBlock(function, type_error_bb);
-    LLVMPositionBuilderAtEnd(context.builder, type_error_bb);
-    let type_check_func = LLVMGetNamedFunction(context.module, c"expected_bool".as_ptr());
-    let type_check_func_type = LLVMGlobalGetValueType(type_check_func);
-    LLVMBuildCall2(context.builder, type_check_func_type, type_check_func, [cond_val.type_id].as_mut_ptr(), 1, c"".as_ptr());
-    LLVMBuildUnreachable(context.builder);
-
-    LLVMAppendExistingBasicBlock(function, cond_bb);
-    LLVMPositionBuilderAtEnd(context.builder, cond_bb);
-
-    let casted_cond = LLVMBuildCast(context.builder, LLVMGetCastOpcode(cond_val.value, 0, LLVMInt1TypeInContext(context.context), 0),
-        cond_val.value, LLVMInt1TypeInContext(context.context), c"whilecond".as_ptr());
-    LLVMBuildCondBr(context.builder, casted_cond, body_bb, after_bb);
-
-    LLVMAppendExistingBasicBlock(function, body_bb);
-    LLVMPositionBuilderAtEnd(context.builder, body_bb);
-    emit_block(context, then)?;
-    LLVMBuildBr(context.builder, while_start_bb);
-
-    LLVMAppendExistingBasicBlock(function, after_bb);
-    LLVMPositionBuilderAtEnd(context.builder, after_bb);
-
-    Ok(AnyValue::new_void(context))
-} }
-
-pub fn emit_block(context: &mut CodegenContext, block: &Block) -> Result<AnyValue> {
-    for expr in &block.exprs {
-        match_expr(context, &expr)?;
     }
-    Ok(AnyValue::new_void(context))
+
+    pub fn effect_decl(&mut self, name: &String, args: &Vec<EffectArg>, block: &Block) -> Result<AnyValue<'a>> {
+        // For now, just emit the block of the effect
+        let orig_bb = self.builder.get_insert_block().unwrap();
+
+        let param_types = args.iter().map(|_| [self.type_id_type.as_basic_type_enum().into(), self.value_type.as_basic_type_enum().into()]).flatten().collect::<Vec<_>>();
+        let function_type = self.context.void_type().fn_type(&param_types, false);
+        let function = self.module.add_function(name, function_type, None);
+        let bb = self.context.append_basic_block(function, "entry");
+
+        self.builder.position_at_end(bb);
+        for (i, arg) in args.iter().enumerate() {
+            let type_alloca = self.builder.build_alloca(self.type_id_type, &(arg.name.clone() + ".type"))?;
+            self.builder.build_store(type_alloca, function.get_nth_param(i as u32*2).unwrap())?;
+            let value_alloca = self.builder.build_alloca(self.value_type, &(arg.name.clone() + ".value"))?;
+            self.builder.build_store(value_alloca, function.get_nth_param(i as u32*2 + 1).unwrap())?;
+            self.named_values.insert(arg.binding_id.unwrap(), (arg.name.clone(), AnyValue::new(type_alloca.const_to_int(self.type_id_type), value_alloca.const_to_int(self.value_type))));
+        }
+        self.emit_block(block)?;
+        self.builder.build_return(None)?;
+        self.builder.position_at_end(orig_bb);
+        Ok(AnyValue::new_void(self))
+    }
+
+    pub fn effect_call(&mut self, name: &String, args: &Vec<Expr>) -> Result<AnyValue<'a>> {
+        let function = self.module.get_function(name).unwrap();
+
+        let mut value_args = Vec::new();
+        for arg in args {
+            let arg = self.match_expr(arg)?;
+            value_args.push(arg.type_id.into());
+            value_args.push(arg.value.into());
+        }
+
+        self.builder.build_call(function, value_args.as_slice(), "")?;
+
+        Ok(AnyValue::new_void(self))
+    }
+    pub fn native_function(&mut self, name: &String, _binding_id: &BindingId, args: &Vec<NativeFunctionArg>, is_variadic: bool, return_type: CType) -> Result<AnyValue<'a>> {
+        let mut arg_types = Vec::new();
+        for arg in args {
+            let ctype = arg.ctype.as_llvm_type(self).unwrap();
+            arg_types.push(BasicMetadataTypeEnum::try_from(ctype).unwrap());
+        }
+
+        let function_type = if return_type.as_llvm_type(self).is_none() {
+            self.context.void_type().fn_type(&arg_types, is_variadic)
+        } else {
+            return_type.as_llvm_type(self).unwrap().fn_type(&arg_types, is_variadic)
+        };
+        self.module.add_function(name, function_type, None);
+
+        Ok(AnyValue::new_void(self))
+    }
+
+    pub fn if_stmt(&mut self, cond: &Expr, then: &Block, else_expr: Option<&Expr>) -> Result<AnyValue<'a>> {
+        let type_id_type = self.type_id_type;
+
+        let cond_val = self.match_expr(cond)?;
+
+        let function = self.builder.get_insert_block().unwrap().get_parent().unwrap();
+        let type_error_bb = self.context.append_basic_block(function, "type_error");
+        let condition_bb = self.context.append_basic_block(function, "condition");
+        let then_bb = self.context.append_basic_block(function, "then");
+        let else_bb = self.context.append_basic_block(function, "else");
+        let merge_bb = self.context.append_basic_block(function, "ifcont");
+
+        let type_check = self.builder.build_int_compare(IntPredicate::NE, cond_val.type_id, type_id_type.const_int(BOOL_ID, false), "ifcond")?;
+        self.builder.build_conditional_branch(type_check, type_error_bb, condition_bb)?;
+        self.builder.position_at_end(then_bb);
+        let type_check_func = self.module.get_function("expected_bool").unwrap();
+        self.builder.build_call(type_check_func, &[cond_val.type_id.into()], "")?;
+        self.builder.build_unreachable()?;
+
+        self.builder.position_at_end(condition_bb);
+
+        let casted_cond = self.builder.build_int_cast(cond_val.value, self.context.bool_type(), "ifcond")?;
+        self.builder.build_conditional_branch(casted_cond, then_bb, else_bb)?;
+
+        self.builder.position_at_end(then_bb);
+        self.emit_block(then)?;
+        self.builder.build_unconditional_branch(merge_bb)?;
+
+        self.builder.position_at_end(else_bb);
+        if let Some(else_expr) = else_expr {
+            match &else_expr.kind {
+                ExprKind::Block(else_block) => {
+                    self.emit_block(else_block)?;
+                }
+                ExprKind::If(cond, then, else_expr) => {
+                    self.if_stmt(&cond, &then, else_expr.as_deref())?;
+                }
+                _ => {
+                    return Err(anyhow!("Found unexpected expression in else branch: {:?}", else_expr.kind));
+                }
+            }
+        }
+        self.builder.build_unconditional_branch(merge_bb)?;
+        self.builder.get_insert_block().unwrap();
+
+        self.builder.position_at_end(merge_bb);
+        Ok(AnyValue::new_void(self))
+    }
+    pub fn while_stmt(&mut self, cond: &Expr, then: &Block) -> Result<AnyValue<'a>> {
+        let function = self.builder.get_insert_block().unwrap().get_parent().unwrap();
+        let while_start_bb = self.context.append_basic_block(function, "while_start");
+
+        self.builder.build_unconditional_branch(while_start_bb)?;
+        self.builder.position_at_end(while_start_bb);
+        let cond_val = self.match_expr(cond)?;
+
+        let type_error_bb = self.context.append_basic_block(function, "type_error");
+        let cond_bb = self.context.append_basic_block(function, "while_cond");
+        let body_bb = self.context.append_basic_block(function, "while_body");
+        let after_bb = self.context.append_basic_block(function, "while_after");
+
+        let type_check = self.builder.build_int_compare(IntPredicate::NE, cond_val.type_id, self.type_id_type.const_int(BOOL_ID, false), "while_cond")?;
+        self.builder.build_conditional_branch(type_check, type_error_bb, cond_bb)?;
+        self.builder.position_at_end(type_error_bb);
+        let type_check_func = self.module.get_function("expected_bool").unwrap();
+        self.builder.build_call(type_check_func, &[cond_val.type_id.into()], "")?;
+        self.builder.build_unreachable()?;
+
+        self.builder.position_at_end(cond_bb);
+
+        let casted_cond = self.builder.build_int_cast(cond_val.value, self.context.bool_type(), "while_cond")?;
+        self.builder.build_conditional_branch(casted_cond, body_bb, after_bb)?;
+
+        self.builder.position_at_end(body_bb);
+        self.emit_block(then)?;
+        self.builder.build_unconditional_branch(while_start_bb)?;
+
+        self.builder.position_at_end(after_bb);
+
+        Ok(AnyValue::new_void(self))
+    }
+
+    pub fn emit_block(&mut self, block: &Block) -> Result<AnyValue> {
+        for expr in &block.exprs {
+            self.match_expr(&expr)?;
+        }
+        Ok(AnyValue::new_void(self))
+    }
+
+    pub fn set_expr(&mut self, _expr: &Expr, variable: &Variable, value: &Expr) -> Result<AnyValue<'a>> {
+        let binding_id = variable.binding_id;
+        let alloca = if let Some(alloca) = self.named_values.get(&binding_id).map(|(_, alloca)| alloca) {
+            *alloca
+        } else {
+            AnyValue::new(
+                self.builder.build_alloca(self.type_id_type, &(variable.name.clone() + ".type"))?.const_to_int(self.type_id_type),
+                self.builder.build_alloca(self.value_type, &(variable.name.clone() + ".value"))?.const_to_int(self.value_type),
+            )
+        };
+        let llvm_value = self.match_expr(value)?;
+        self.builder.build_store(alloca.type_id.const_to_pointer(self.context.ptr_type(AddressSpace::default())), llvm_value.type_id)?;
+        self.builder.build_store(alloca.value.const_to_pointer(self.context.ptr_type(AddressSpace::default())), llvm_value.value)?;
+        // binding_id.unwrap() is safe here because the resolver is guaranteed to have worked
+        self.named_values.insert(binding_id, (variable.name.clone(), alloca));
+        Ok(llvm_value)
+    }
+
+    pub fn emit_variable(&mut self, _expr: &Expr, variable: &Variable) -> Result<AnyValue<'a>> {
+        let binding_id = variable.binding_id;
+        if let Some((name, alloca)) = self.named_values.get(&binding_id) {
+            let ptr_type = self.context.ptr_type(AddressSpace::default());
+            let type_id = self.builder.build_load(ptr_type, alloca.type_id.const_to_pointer(ptr_type),
+                                                  &(name.clone() + ".type"))?;
+            let value = self.builder.build_load(ptr_type, alloca.value.const_to_pointer(ptr_type),
+                                               &(name.clone() + ".value"))?;
+            Ok(AnyValue { type_id: type_id.into_int_value(), value: value.into_int_value() })
+        } else {
+            Err(anyhow::anyhow!("Undefined variable: {}", variable.name))
+        }
+    }
+
+    pub fn emit_call(&mut self, _expr: &Expr, call: &Call) -> Result<AnyValue<'a>> {
+        let function = self.module.get_function(&call.name).unwrap();
+        let mut value_args = Vec::with_capacity(call.args.len());
+
+        for (arg, ctype) in &call.args {
+            let arg_val = self.match_expr(arg)?;
+            let param_type = ctype.as_llvm_type(self).expect("Found void type on native call");
+            let arg_val = self.cast_value(arg_val, param_type)?;
+            value_args.push(arg_val.value.into());
+        }
+        let value = self.builder.build_call(function, &value_args, "")?;
+
+        Ok(AnyValue::new_from_value(self, call.return_type, value.as_any_value_enum())?)
+    }
+    pub fn bin_op(&mut self, _expr: &Expr, kind: &BinOpKind, lhs: &Expr, rhs: &Expr) -> Result<AnyValue<'a>> {
+        let lhs_val = self.match_expr(lhs)?;
+        let rhs_val = self.match_expr(rhs)?;
+        let runtime_function = match kind {
+            BinOpKind::Add => RuntimeFunction::DynamicAdd,
+            BinOpKind::Sub => RuntimeFunction::DynamicSub,
+            BinOpKind::Mul => RuntimeFunction::DynamicMul,
+            BinOpKind::Div => RuntimeFunction::DynamicDiv,
+            BinOpKind::Mod => RuntimeFunction::DynamicMod,
+            BinOpKind::Gt => RuntimeFunction::DynamicGt,
+            BinOpKind::Lt => RuntimeFunction::DynamicLt,
+            BinOpKind::GtEq => RuntimeFunction::DynamicGtEq,
+            BinOpKind::LtEq => RuntimeFunction::DynamicLtEq,
+            BinOpKind::Eq => RuntimeFunction::DynamicEq,
+            BinOpKind::Ne => RuntimeFunction::DynamicNe,
+        };
+        let dynamic_op = self.get_runtime_function(runtime_function);
+        let value = self.builder.build_call(dynamic_op, &[lhs_val.type_id.into(), lhs_val.value.into(), rhs_val.type_id.into(), rhs_val.value.into()], "")?;
+
+        let type_id = self.builder.build_extract_value(value.as_any_value_enum().into_struct_value(), 0, "")?;
+        let result = self.builder.build_extract_value(value.as_any_value_enum().into_struct_value(), 1, "")?;
+        Ok(AnyValue { type_id: type_id.into_int_value(), value: result.into_int_value() })
+    }
+    pub fn literal(&mut self, _expr: &Expr, lit_kind: &LitKind) -> Result<AnyValue<'a>> {
+        match lit_kind {
+            LitKind::Number(n) => {
+                Ok(AnyValue::new_number(self, *n))
+            }
+            LitKind::Bool(value) => {
+                Ok(AnyValue::new_bool(self, *value))
+            }
+            LitKind::Text(text) => {
+                Ok(AnyValue::new_text(self, text))
+            }
+        }
+    }
+
+    pub fn subscript(&mut self, lhs: &Expr, index: &Expr) -> Result<AnyValue<'a>> {
+        unsafe {
+            let array = self.match_expr(lhs)?;
+            let ptr_type = self.context.ptr_type(AddressSpace::default());
+            let array_ptr = self.builder.build_int_to_ptr(array.value, ptr_type, "array_ptr")?;
+
+            let index_type = self.context.i64_type();
+            let index = self.match_expr(index)?;
+            let index_value = self.builder.build_bit_cast(
+                index.value,
+                self.context.f64_type(),
+                ""
+            )?;
+            let index_value = self.builder.build_cast(
+                InstructionOpcode::FPToUI,
+                index_value,
+                index_type,
+                "casted_index",
+            )?.into_int_value();
+            let index_type_id = self.builder.build_int_mul(index_value, index_type.const_int(2, false), "")?;
+            let index_value = self.builder.build_int_add(index_type_id, index_type.const_int(1, false), "")?;
+            let type_id = self.builder.build_in_bounds_gep(
+                self.value_type,
+                array_ptr,
+                &[index_type_id],
+                ""
+            )?;
+            let value = self.builder.build_in_bounds_gep(
+                self.value_type,
+                array_ptr,
+                &[index_value],
+                ""
+            )?;
+            let type_id = self.builder.build_load(self.value_type, type_id, "")?.into_int_value();
+            let value = self.builder.build_load(self.value_type, value, "")?.into_int_value();
+
+            Ok(AnyValue {
+                type_id,
+                value,
+            })
+        }
+    }
+    pub fn array(&mut self, exprs: &Vec<Expr>) -> Result<AnyValue<'a>> {
+        unsafe {
+            let values = exprs.iter().map(|e| self.match_expr(e)).collect::<Result<Vec<AnyValue>>>()?;
+            let array = AnyValue::new_array(self, values.len() * 2);
+            for (i, value) in values.iter().enumerate() {
+                let array_ptr = self.builder.build_int_to_ptr(array.value, self.context.ptr_type(AddressSpace::default()), "")?;
+                let element_type = self.builder.build_gep(
+                    self.value_type,
+                    array_ptr,
+                    &[self.context.i64_type().const_int(0, false), self.context.i64_type().const_int((i * 2) as u64, false)],
+                    "element.type"
+                )?;
+                let element_value = self.builder.build_gep(
+                    self.value_type,
+                    array_ptr,
+                    &[self.context.i64_type().const_int(0, false), self.context.i64_type().const_int((i * 2 + 1) as u64, false)],
+                    "element.value",
+                )?;
+                self.builder.build_store(element_type, value.type_id)?;
+                self.builder.build_store(element_value, value.value)?;
+            }
+            Ok(array)
+        }
+    }
 }
 
-pub fn set_expr(context: &mut CodegenContext, _expr: &Expr, variable: &Variable, value: &Expr) -> Result<AnyValue> { unsafe {
-    let binding_id = variable.binding_id;
-    let alloca = if let Some(alloca) = context.named_values.get(&binding_id).map(|(_, alloca)| alloca) {
-        *alloca
-    } else {
-        AnyValue::new(
-            LLVMBuildAlloca(context.builder, context.type_id_type, (variable.name.clone() + ".type\0").as_ptr() as *const i8),
-            LLVMBuildAlloca(context.builder, context.value_type, (variable.name.clone() + ".value\0").as_ptr() as *const i8)
-        )
-    };
-    let llvm_value = match_expr(context, value)?;
-    LLVMBuildStore(context.builder, llvm_value.type_id, alloca.type_id);
-    LLVMBuildStore(context.builder, llvm_value.value, alloca.value);
-    // binding_id.unwrap() is safe here because the resolver is guaranteed to have worked
-    context.named_values.insert(binding_id, (variable.name.clone(), alloca));
-    Ok(llvm_value)
-} }
-
-pub fn emit_variable(context: &mut CodegenContext, _expr: &Expr, variable: &Variable) -> Result<AnyValue> { unsafe {
-    let binding_id = variable.binding_id;
-    if let Some((name, alloca)) = context.named_values.get(&binding_id) {
-        let type_id = LLVMBuildLoad2(context.builder, context.type_id_type, alloca.type_id, (name.clone() + ".type\0").as_ptr() as *const i8);
-        let value = LLVMBuildLoad2(context.builder, context.value_type, alloca.value, (name.clone() + ".value\0").as_ptr() as *const i8);
-        Ok(AnyValue { type_id, value })
-    } else {
-        Err(anyhow::anyhow!("Undefined variable: {}", variable.name))
-    }
-} }
-
-pub fn emit_call(context: &mut CodegenContext, _expr: &Expr, call: &Call) -> Result<AnyValue> { unsafe {
-    let function = LLVMGetNamedFunction(context.module, (call.name.clone() + "\0").as_ptr() as *const i8);
-    let function_type = LLVMGlobalGetValueType(function);
-    let mut value_args = Vec::with_capacity(call.args.len());
-
-    let param_count = LLVMCountParamTypes(function_type);
-    let mut param_types = Vec::with_capacity(param_count as usize);
-    let ptr = param_types.as_mut_ptr();
-    forget(param_types);
-    LLVMGetParamTypes(function_type, ptr);
-
-    for (arg, ctype) in &call.args {
-        let arg_val = match_expr(context, arg)?;
-        let param_type = ctype.as_llvm_type(context);
-        let arg_val = cast_value(context, arg_val, param_type)?;
-        value_args.push(arg_val.value);
-    }
-    let value = LLVMBuildCall2(context.builder, LLVMGlobalGetValueType(function), function, value_args.as_mut_ptr(), value_args.len() as u32, c"".as_ptr());
-
-    Ok(AnyValue::new_from_value(context, call.return_type, value))
-} }
-pub fn bin_op(context: &mut CodegenContext, _expr: &Expr, kind: &BinOpKind, lhs: &Expr, rhs: &Expr) -> Result<AnyValue> { unsafe {
-    let lhs_val = match_expr(context, lhs)?;
-    let rhs_val = match_expr(context, rhs)?;
-    let runtime_function = match kind {
-        BinOpKind::Add => RuntimeFunction::DynamicAdd,
-        BinOpKind::Sub => RuntimeFunction::DynamicSub,
-        BinOpKind::Mul => RuntimeFunction::DynamicMul,
-        BinOpKind::Div => RuntimeFunction::DynamicDiv,
-        BinOpKind::Mod => RuntimeFunction::DynamicMod,
-        BinOpKind::Gt => RuntimeFunction::DynamicGt,
-        BinOpKind::Lt => RuntimeFunction::DynamicLt,
-        BinOpKind::GtEq => RuntimeFunction::DynamicGtEq,
-        BinOpKind::LtEq => RuntimeFunction::DynamicLtEq,
-        BinOpKind::Eq => RuntimeFunction::DynamicEq,
-        BinOpKind::Ne => RuntimeFunction::DynamicNe,
-    };
-    let dynamic_op = context.get_runtime_function(runtime_function);
-    let dynamic_op_type = LLVMGlobalGetValueType(dynamic_op);
-    let value = LLVMBuildCall2(context.builder, dynamic_op_type, dynamic_op,
-                               [lhs_val.type_id, lhs_val.value, rhs_val.type_id, rhs_val.value].as_mut_ptr(), 4, c"".as_ptr());
-
-    let type_id = LLVMBuildExtractValue(context.builder, value, 0, c"".as_ptr());
-    let result = LLVMBuildExtractValue(context.builder, value, 1, c"".as_ptr());
-    Ok(AnyValue { type_id, value: result })
-} }
-pub fn literal(context: &mut CodegenContext, _expr: &Expr, lit_kind: &LitKind) -> Result<AnyValue> {
-    match lit_kind {
-        LitKind::Number(n) => {
-            Ok(AnyValue::new_number(context, *n))
-        }
-        LitKind::Bool(value) => {
-            Ok(AnyValue::new_bool(context, *value))
-        }
-        LitKind::Text(text ) => {
-            Ok(AnyValue::new_text(context, text))
-        }
-    }
-}
-
-pub fn subscript(context: &mut CodegenContext, lhs: &Expr, index: &Expr) -> Result<AnyValue> { unsafe {
-    let array = match_expr(context, lhs)?;
-    let array_ptr = LLVMBuildIntToPtr(context.builder, array.value,
-                                      LLVMPointerTypeInContext(context.context, 0), c"array_ptr".as_ptr());
-
-    let index_type = LLVMInt64TypeInContext(context.context);
-    let index = match_expr(context, index)?;
-    let index_value = LLVMBuildBitCast(
-        context.builder,
-        index.value,
-        LLVMDoubleTypeInContext(context.context),
-        c"".as_ptr(),
-    );
-    let index_value = LLVMBuildCast(
-        context.builder,
-        LLVMGetCastOpcode(index_value, 0, context.value_type, 0),
-        index_value,
-        index_type,
-        c"casted_index".as_ptr(),
-    );
-    let index_type_id = LLVMBuildMul(context.builder, index_value, LLVMConstInt(index_type, 2, 0), c"".as_ptr());
-    let index_value = LLVMBuildAdd(context.builder, index_type_id, LLVMConstInt(index_type, 1, 0), c"".as_ptr());
-    let type_id = LLVMBuildInBoundsGEP2(context.builder, context.value_type, array_ptr,
-                                [index_type_id].as_mut_ptr(), 1, c"".as_ptr());
-    let value = LLVMBuildInBoundsGEP2(context.builder, context.value_type, array_ptr,
-                              [index_value].as_mut_ptr(), 1, c"".as_ptr());
-    let type_id = LLVMBuildLoad2(context.builder, context.value_type, type_id, c"".as_ptr());
-    let value = LLVMBuildLoad2(context.builder, context.value_type, value, c"".as_ptr());
-
-    Ok(AnyValue {
-        type_id,
-        value,
-    })
-} }
-pub fn array(context: &mut CodegenContext, exprs: &Vec<Expr>) -> Result<AnyValue> { unsafe {
-    let values = exprs.iter().map(|e| match_expr(context, e)).collect::<Result<Vec<AnyValue>>>()?;
-    let array = AnyValue::new_array(context, values.len() * 2);
-    for (i, value) in values.iter().enumerate() {
-        let element_type = LLVMBuildGEP2(context.builder, context.value_type, array.value, [LLVMConstInt(context.value_type, (i*2) as u64, 0)].as_mut_ptr(), 1, c"element.type".as_ptr());
-        let element_value = LLVMBuildGEP2(context.builder, context.value_type, array.value, [LLVMConstInt(context.value_type, (i*2+1) as u64, 0)].as_mut_ptr(), 1, c"element.value".as_ptr());
-        LLVMBuildStore(context.builder, value.type_id, element_type);
-        LLVMBuildStore(context.builder, value.value, element_value);
-    }
-    let array = AnyValue::new(array.type_id, LLVMBuildPtrToInt(context.builder, array.value, context.value_type, c"".as_ptr()));
-    Ok(array)
-} }
