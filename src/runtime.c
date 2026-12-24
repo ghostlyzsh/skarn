@@ -86,6 +86,30 @@ AnyValue dynamic_mod(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, u
     result.value = 0;
     return result;
 }
+AnyValue dynamic_neg(uint64_t rhs_type, uint64_t rhs_value) {
+    if (rhs_type == TYPE_NUMBER) {
+        AnyValue result;
+        result.type = TYPE_NUMBER;
+        result.value = as_uint64(-as_double(rhs_value));
+        return result;
+    }
+    AnyValue result;
+    result.type = TYPE_VOID;
+    result.value = 0;
+    return result;
+}
+AnyValue dynamic_not(uint64_t rhs_type, uint64_t rhs_value) {
+    if (rhs_type == TYPE_BOOL) {
+        AnyValue result;
+        result.type = TYPE_BOOL;
+        result.value = rhs_value != 0 ? 0 : 1;
+        return result;
+    }
+    AnyValue result;
+    result.type = TYPE_VOID;
+    result.value = 0;
+    return result;
+}
 AnyValue dynamic_gt(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, uint64_t rhs_value) {
     if (lhs_type == rhs_type && lhs_type == TYPE_NUMBER) {
         AnyValue result;
@@ -158,6 +182,7 @@ AnyValue dynamic_ne(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, ui
     result.value = 0;
     return result;
 }
+
 
 void array_out_of_bounds(uint64_t index, uint64_t size) {
     printf("Array index out of bounds: index %ld, len %ld \n", index, size);

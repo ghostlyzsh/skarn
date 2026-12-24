@@ -29,6 +29,7 @@ pub enum ExprKind {
     While(Box<Expr>, Block),
     Block(Block),
 
+    UnOp(UnOpKind, Box<Expr>),
     BinOp(BinOpKind, Box<Expr>, Box<Expr>),
     TypeOf(Box<Expr>, ConcreteTy),
     Subscript(Box<Expr>, Box<Expr>),
@@ -68,6 +69,19 @@ impl From<ast::LitKind> for LitKind {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum UnOpKind {
+    Neg,
+    Not,
+}
+impl From<ast::UnOpKind> for UnOpKind {
+    fn from(value: ast::UnOpKind) -> Self {
+        match value {
+            ast::UnOpKind::Neg => UnOpKind::Neg,
+            ast::UnOpKind::Not => UnOpKind::Not,
+        }
+    }
+}
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum BinOpKind {
     Add,

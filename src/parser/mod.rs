@@ -1,6 +1,6 @@
 use crate::lexer::{Token, TokenKind};
 use crate::lexer::TokenKind::*;
-use crate::parser::ast::{BinOpKind, Block, Call, Effect, Expr, ExprKind, LitKind, NativeFunctionArg, Variable};
+use crate::parser::ast::{BinOpKind, Block, Call, Effect, Expr, ExprKind, LitKind, NativeFunctionArg, UnOpKind, Variable};
 use anyhow::{Error, Result};
 use crate::analysis::typed_ast::CType;
 use crate::span::error::{ErrorKind, PError};
@@ -481,12 +481,12 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
                 _ => {}
             }
         }
-        
+
         Ok(expr)
     }
     pub fn typeof_expr(&mut self, expr: Expr) -> Result<Expr> {
         self.next(); // consume 'typeof'
-        
+
         if let Some(peek) = self.first() && let Ident(ident) = peek.kind {
             let ty = match ident.as_str() {
                 "void" => ast::ConcreteTy::Void,
@@ -648,7 +648,7 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
         Ok(lhs)
     }
     pub fn factor(&mut self) -> Result<Expr> {
-        let mut lhs = self.subscript()?;
+        let mut lhs = self.unary()?;
         while let Some(Token { kind, .. }) = self.first() && (kind == Star || kind == Slash || kind == Percent) {
             let op = self.next().unwrap();
             let rhs = self.factor()?;
@@ -670,6 +670,25 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
         }
 
         Ok(lhs)
+    }
+    pub fn unary(&mut self) -> Result<Expr> {
+        if let Some(Token { kind, .. }) = self.first() && (kind == Bang || kind == Minus) {
+            let op = self.next().unwrap();
+            let rhs = self.unary()?;
+            match op.kind {
+                Bang => return Ok(Expr {
+                    span: Span::new(op.span.start, rhs.span.end),
+                    kind: ExprKind::UnOp(UnOpKind::Not, Box::new(rhs)),
+                }),
+                Minus => return Ok(Expr {
+                    span: Span::new(op.span.start, rhs.span.end),
+                    kind: ExprKind::UnOp(UnOpKind::Neg, Box::new(rhs)),
+                }),
+                _ => {}
+            }
+        }
+
+        self.subscript()
     }
     pub fn subscript(&mut self) -> Result<Expr> {
         let mut lhs = self.primary()?;

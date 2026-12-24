@@ -88,6 +88,13 @@ impl TypeChecker {
                     span: expr.span,
                 })
             }
+            ast::ExprKind::UnOp(op, rhs) => {
+                Ok(typed_ast::Expr {
+                    kind: typed_ast::ExprKind::UnOp((*op).into(), Box::new(self.check_expr(rhs)?)),
+                    ty: Ty::Any,
+                    span: expr.span,
+                })
+            }
             ast::ExprKind::BinOp(op, lhs, rhs) => {
                 self.check_bin_op(expr, op, lhs, rhs)
             }

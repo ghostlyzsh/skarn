@@ -40,6 +40,7 @@ pub enum ExprKind {
     Block(Block),
 
     // expressions
+    UnOp(UnOpKind, Box<Expr>),
     BinOp(BinOpKind, Box<Expr>, Box<Expr>),
     TypeOf(Box<Expr>, ConcreteTy),
     Subscript(Box<Expr>, Box<Expr>),
@@ -70,6 +71,11 @@ pub enum LitKind {
     Bool(bool),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum UnOpKind {
+    Neg,
+    Not,
+}
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum BinOpKind {
     Add,

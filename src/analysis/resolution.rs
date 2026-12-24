@@ -68,6 +68,9 @@ impl Resolver {
 
                 Ok(())
             }
+            ExprKind::UnOp(_, rhs) => {
+                self.resolve_expr(rhs)
+            }
             ExprKind::BinOp(_, lhs, rhs) => {
                 self.resolve_expr(lhs)?;
                 self.resolve_expr(rhs)

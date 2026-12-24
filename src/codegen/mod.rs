@@ -12,8 +12,7 @@ use inkwell::targets::{CodeModel, InitializationConfig, RelocMode, Target, Targe
 use inkwell::types::{AsTypeRef, BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType, IntType, StructType};
 use inkwell::values::{AnyValue as iAnyValue, AnyValueEnum, AsValueRef, BasicValue, BasicValueEnum, CallSiteValue, FunctionValue, InstructionOpcode, IntValue, PointerValue};
 use crate::analysis::BindingId;
-use crate::analysis::typed_ast::{BinOpKind, Block, CType, Call, Expr, ExprKind, LitKind, NativeFunctionArg, Variable};
-use crate::analysis::typed_ast::BinOpKind::Add;
+use crate::analysis::typed_ast::{BinOpKind, Block, CType, Call, Expr, ExprKind, LitKind, NativeFunctionArg, UnOpKind, Variable};
 use crate::parser::ast::{ConcreteTy, EffectArg};
 
 const VOID_ID: u64 = 0;
@@ -142,6 +141,8 @@ pub enum RuntimeFunction {
     DynamicMul,
     DynamicDiv,
     DynamicMod,
+    DynamicNeg,
+    DynamicNot,
     DynamicGt,
     DynamicLt,
     DynamicGtEq,
@@ -212,6 +213,8 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
                     RuntimeFunction::DynamicMul => "dynamic_mul",
                     RuntimeFunction::DynamicDiv => "dynamic_div",
                     RuntimeFunction::DynamicMod => "dynamic_mod",
+                    RuntimeFunction::DynamicNeg => "dynamic_neg",
+                    RuntimeFunction::DynamicNot => "dynamic_not",
                     RuntimeFunction::DynamicGt => "dynamic_gt",
                     RuntimeFunction::DynamicLt => "dynamic_lt",
                     RuntimeFunction::DynamicGtEq => "dynamic_gteq",
@@ -297,6 +300,9 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
     }
     pub fn match_expr(&mut self, expr: &Expr) -> Result<AnyValue<'a>> {
         match &expr.kind {
+            ExprKind::UnOp(kind, rhs) => {
+                self.un_op(expr, kind, rhs)
+            }
             ExprKind::BinOp(kind, lhs, rhs) => {
                 self.bin_op(expr, kind, lhs, rhs)
             }
@@ -542,6 +548,19 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
         let is_type = self.builder.build_cast(InstructionOpcode::ZExt, is_type, self.context.i64_type(), "")?.into_int_value();
 
         Ok(AnyValue::new(self.context.i64_type().const_int(BOOL_ID, false), is_type))
+    }
+    pub fn un_op(&mut self, _expr: &Expr, kind: &UnOpKind, rhs: &Expr) -> Result<AnyValue<'a>> {
+        let rhs_val = self.match_expr(rhs)?;
+        let runtime_function = match kind {
+            UnOpKind::Not => RuntimeFunction::DynamicNot,
+            UnOpKind::Neg => RuntimeFunction::DynamicNeg,
+        };
+        let dynamic_op = self.get_runtime_function(runtime_function);
+        let value = self.builder.build_call(dynamic_op, &[rhs_val.type_id.into(), rhs_val.value.into()], "")?;
+
+        let type_id = self.builder.build_extract_value(value.as_any_value_enum().into_struct_value(), 0, "")?;
+        let result = self.builder.build_extract_value(value.as_any_value_enum().into_struct_value(), 1, "")?;
+        Ok(AnyValue { type_id: type_id.into_int_value(), value: result.into_int_value() })
     }
     pub fn bin_op(&mut self, _expr: &Expr, kind: &BinOpKind, lhs: &Expr, rhs: &Expr) -> Result<AnyValue<'a>> {
         let lhs_val = self.match_expr(lhs)?;
