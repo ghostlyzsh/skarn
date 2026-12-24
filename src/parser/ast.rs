@@ -66,7 +66,8 @@ impl DerefMut for Block {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum LitKind {
-    Number(f64),
+    Int(i64),
+    Double(f64),
     Text(String),
     Bool(bool),
 }
@@ -114,7 +115,8 @@ pub struct Variable {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConcreteTy {
     Void,
-    Number,
+    Int,
+    Double,
     Text,
     Bool,
     Array,
@@ -123,10 +125,11 @@ impl From<ConcreteTy> for u64 {
     fn from(value: ConcreteTy) -> Self {
         match value {
             ConcreteTy::Void => 0,
-            ConcreteTy::Number => 1,
-            ConcreteTy::Text => 2,
-            ConcreteTy::Bool => 3,
-            ConcreteTy::Array => 4,
+            ConcreteTy::Int => 1,
+            ConcreteTy::Double => 2,
+            ConcreteTy::Text => 3,
+            ConcreteTy::Bool => 4,
+            ConcreteTy::Array => 5,
         }
     }
 }

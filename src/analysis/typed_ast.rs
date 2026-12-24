@@ -55,14 +55,16 @@ impl DerefMut for Block {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum LitKind {
-    Number(f64),
+    Int(i64),
+    Double(f64),
     Text(String),
     Bool(bool),
 }
 impl From<ast::LitKind> for LitKind {
     fn from(lit: ast::LitKind) -> Self {
         match lit {
-            ast::LitKind::Number(n) => LitKind::Number(n),
+            ast::LitKind::Int(n) => LitKind::Int(n),
+            ast::LitKind::Double(n) => LitKind::Double(n),
             ast::LitKind::Text(s) => LitKind::Text(s),
             ast::LitKind::Bool(b) => LitKind::Bool(b),
         }

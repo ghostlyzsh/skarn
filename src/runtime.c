@@ -9,29 +9,51 @@ typedef struct {
 } AnyValue;
 enum {
     TYPE_VOID = 0,
-    TYPE_NUMBER = 1,
-    TYPE_TEXT = 2,
-    TYPE_BOOL = 3,
+    TYPE_INT = 1,
+    TYPE_DOUBLE = 2,
+    TYPE_TEXT = 3,
+    TYPE_BOOL = 4,
 };
 
-double as_double(uint64_t value) {
+static int64_t as_int64(uint64_t value) {
+    int64_t result;
+    memcpy(&result, &value, sizeof(uint64_t));
+    return result;
+}
+
+static double as_double(uint64_t value) {
     double result;
     _Static_assert(sizeof(uint64_t) == sizeof(double), "Size mismatch");
     memcpy(&result, &value, sizeof(double));
     return result;
 }
-uint64_t as_uint64(double value) {
+
+static uint64_t as_uint64(double value) {
     uint64_t result;
     _Static_assert(sizeof(uint64_t) == sizeof(double), "Size mismatch");
     memcpy(&result, &value, sizeof(double));
     return result;
 }
+static uint64_t as_uint64_int64(int64_t value) {
+    uint64_t result;
+    memcpy(&result, &value, sizeof(double));
+    return result;
+}
+
 AnyValue dynamic_add(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, uint64_t rhs_value) {
-    if (lhs_type == rhs_type && lhs_type == TYPE_NUMBER) {
-        AnyValue result;
-        result.type = TYPE_NUMBER;
-        result.value = as_uint64(as_double(lhs_value) + as_double(rhs_value));
-        return result;
+    if (lhs_type == rhs_type) {
+        if (lhs_type == TYPE_DOUBLE) {
+            AnyValue result;
+            result.type = TYPE_DOUBLE;
+            result.value = as_uint64(as_double(lhs_value) + as_double(rhs_value));
+            return result;
+        }
+        if (lhs_type == TYPE_INT) {
+            AnyValue result;
+            result.type = TYPE_INT;
+            result.value = as_uint64_int64(as_int64(lhs_value) + as_int64(rhs_value));
+            return result;
+        }
     }
     AnyValue result;
     result.type = TYPE_VOID;
@@ -39,11 +61,19 @@ AnyValue dynamic_add(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, u
     return result;
 }
 AnyValue dynamic_sub(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, uint64_t rhs_value) {
-    if (lhs_type == rhs_type && lhs_type == TYPE_NUMBER) {
-        AnyValue result;
-        result.type = TYPE_NUMBER;
-        result.value = as_uint64(as_double(lhs_value) - as_double(rhs_value));
-        return result;
+    if (lhs_type == rhs_type) {
+        if (lhs_type == TYPE_DOUBLE) {
+            AnyValue result;
+            result.type = TYPE_DOUBLE;
+            result.value = as_uint64(as_double(lhs_value) - as_double(rhs_value));
+            return result;
+        }
+        if (lhs_type == TYPE_INT) {
+            AnyValue result;
+            result.type = TYPE_INT;
+            result.value = as_uint64_int64(as_int64(lhs_value) - as_int64(rhs_value));
+            return result;
+        }
     }
     AnyValue result;
     result.type = TYPE_VOID;
@@ -51,11 +81,19 @@ AnyValue dynamic_sub(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, u
     return result;
 }
 AnyValue dynamic_mul(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, uint64_t rhs_value) {
-    if (lhs_type == rhs_type && lhs_type == TYPE_NUMBER) {
-        AnyValue result;
-        result.type = TYPE_NUMBER;
-        result.value = as_uint64(as_double(lhs_value) * as_double(rhs_value));
-        return result;
+    if (lhs_type == rhs_type) {
+        if (lhs_type == TYPE_DOUBLE) {
+            AnyValue result;
+            result.type = TYPE_DOUBLE;
+            result.value = as_uint64(as_double(lhs_value) * as_double(rhs_value));
+            return result;
+        }
+        if (lhs_type == TYPE_INT) {
+            AnyValue result;
+            result.type = TYPE_INT;
+            result.value = as_uint64_int64(as_int64(lhs_value) * as_int64(rhs_value));
+            return result;
+        }
     }
     AnyValue result;
     result.type = TYPE_VOID;
@@ -63,11 +101,19 @@ AnyValue dynamic_mul(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, u
     return result;
 }
 AnyValue dynamic_div(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, uint64_t rhs_value) {
-    if (lhs_type == rhs_type && lhs_type == TYPE_NUMBER) {
-        AnyValue result;
-        result.type = TYPE_NUMBER;
-        result.value = as_uint64(as_double(lhs_value) / as_double(rhs_value));
-        return result;
+    if (lhs_type == rhs_type) {
+        if (lhs_type == TYPE_DOUBLE) {
+            AnyValue result;
+            result.type = TYPE_DOUBLE;
+            result.value = as_uint64(as_double(lhs_value) / as_double(rhs_value));
+            return result;
+        }
+        if (lhs_type == TYPE_INT) {
+            AnyValue result;
+            result.type = TYPE_INT;
+            result.value = as_uint64_int64(as_int64(lhs_value) / as_int64(rhs_value));
+            return result;
+        }
     }
     AnyValue result;
     result.type = TYPE_VOID;
@@ -75,11 +121,19 @@ AnyValue dynamic_div(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, u
     return result;
 }
 AnyValue dynamic_mod(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, uint64_t rhs_value) {
-    if (lhs_type == rhs_type && lhs_type == TYPE_NUMBER) {
-        AnyValue result;
-        result.type = TYPE_NUMBER;
-        result.value = as_uint64(__builtin_fmod(as_double(lhs_value), as_double(rhs_value)));
-        return result;
+    if (lhs_type == rhs_type) {
+        if (lhs_type == TYPE_DOUBLE) {
+            AnyValue result;
+            result.type = TYPE_DOUBLE;
+            result.value = as_uint64(__builtin_fmod(as_double(lhs_value), as_double(rhs_value)));
+            return result;
+        }
+        if (lhs_type == TYPE_INT) {
+            AnyValue result;
+            result.type = TYPE_INT;
+            result.value = as_uint64_int64(as_int64(lhs_value) % as_int64(rhs_value));
+            return result;
+        }
     }
     AnyValue result;
     result.type = TYPE_VOID;
@@ -87,9 +141,9 @@ AnyValue dynamic_mod(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, u
     return result;
 }
 AnyValue dynamic_neg(uint64_t rhs_type, uint64_t rhs_value) {
-    if (rhs_type == TYPE_NUMBER) {
+    if (rhs_type == TYPE_DOUBLE) {
         AnyValue result;
-        result.type = TYPE_NUMBER;
+        result.type = TYPE_DOUBLE;
         result.value = as_uint64(-as_double(rhs_value));
         return result;
     }
@@ -111,7 +165,7 @@ AnyValue dynamic_not(uint64_t rhs_type, uint64_t rhs_value) {
     return result;
 }
 AnyValue dynamic_gt(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, uint64_t rhs_value) {
-    if (lhs_type == rhs_type && lhs_type == TYPE_NUMBER) {
+    if (lhs_type == rhs_type && lhs_type == TYPE_DOUBLE) {
         AnyValue result;
         result.type = TYPE_BOOL;
         result.value = as_double(lhs_value) > as_double(rhs_value);
@@ -123,7 +177,7 @@ AnyValue dynamic_gt(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, ui
     return result;
 }
 AnyValue dynamic_lt(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, uint64_t rhs_value) {
-    if (lhs_type == rhs_type && lhs_type == TYPE_NUMBER) {
+    if (lhs_type == rhs_type && lhs_type == TYPE_DOUBLE) {
         AnyValue result;
         result.type = TYPE_BOOL;
         result.value = as_double(lhs_value) < as_double(rhs_value);
@@ -135,7 +189,7 @@ AnyValue dynamic_lt(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, ui
     return result;
 }
 AnyValue dynamic_gteq(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, uint64_t rhs_value) {
-    if (lhs_type == rhs_type && lhs_type == TYPE_NUMBER) {
+    if (lhs_type == rhs_type && lhs_type == TYPE_DOUBLE) {
         AnyValue result;
         result.type = TYPE_BOOL;
         result.value = as_double(lhs_value) >= as_double(rhs_value);
@@ -147,7 +201,7 @@ AnyValue dynamic_gteq(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, 
     return result;
 }
 AnyValue dynamic_lteq(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, uint64_t rhs_value) {
-    if (lhs_type == rhs_type && lhs_type == TYPE_NUMBER) {
+    if (lhs_type == rhs_type && lhs_type == TYPE_DOUBLE) {
         AnyValue result;
         result.type = TYPE_BOOL;
         result.value = as_double(lhs_value) <= as_double(rhs_value);

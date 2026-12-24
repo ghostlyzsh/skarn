@@ -162,8 +162,10 @@ impl TypeChecker {
         let ty = if typed_lhs.ty != Ty::Any && typed_rhs.ty != Ty::Any && typed_lhs.ty == typed_rhs.ty {
             match *op {
                 ast::BinOpKind::Add | ast::BinOpKind::Sub | ast::BinOpKind::Mul | ast::BinOpKind::Div | ast::BinOpKind::Mod => {
-                    if typed_lhs.ty == Ty::Number {
-                        Ty::Number
+                    if typed_lhs.ty == Ty::Double {
+                        Ty::Double
+                    } else if typed_lhs.ty == Ty::Int {
+                        Ty::Int
                     } else {
                         return Err(PError::new(ErrorKind::TypeMismatch, expr.span, format!("Cannot {} {:?}", typed_ast::BinOpKind::from(*op).to_string(), typed_lhs.ty)).into());
                     }
@@ -197,7 +199,8 @@ impl TypeChecker {
     }
     pub fn check_literal(&mut self, expr: &ast::Expr, literal: &ast::LitKind) -> Result<typed_ast::Expr> {
         let ty = match literal {
-            ast::LitKind::Number(_) => Ty::Number,
+            ast::LitKind::Int(_) => Ty::Int,
+            ast::LitKind::Double(_) => Ty::Double,
             ast::LitKind::Text(_) => Ty::Text,
             ast::LitKind::Bool(_) => Ty::Bool,
         };

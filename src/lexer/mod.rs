@@ -20,7 +20,8 @@ pub enum TokenKind {
     Indent(usize), // some amount of indent
 
     Ident(String), // any valid identifier or keyword
-    Number(f64),
+    Int(i64),
+    Double(f64),
     Text(String, bool), // any text surrounded by double quotes, (text, did_close)
     NumberDot,
 
@@ -295,9 +296,10 @@ impl<'a> Cursor<'a> {
                 after_decimal_counter += 1;
                 number += ((digit as u8) - ZERO) as f64 * 10.0_f64.powi(-after_decimal_counter);
             }
+            Double(number)
+        } else {
+            Int(number as i64)
         }
-
-        Number(number)
     }
     fn string(&mut self) -> TokenKind {
         let mut s = String::new();

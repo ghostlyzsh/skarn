@@ -490,7 +490,8 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
         if let Some(peek) = self.first() && let Ident(ident) = peek.kind {
             let ty = match ident.as_str() {
                 "void" => ast::ConcreteTy::Void,
-                "number" => ast::ConcreteTy::Number,
+                "int" => ast::ConcreteTy::Int,
+                "double" => ast::ConcreteTy::Double,
                 "text" => ast::ConcreteTy::Text,
                 "bool" => ast::ConcreteTy::Bool,
                 "array" => ast::ConcreteTy::Array,
@@ -717,9 +718,15 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
             return Err(self.error(EarlyEof, Span::at(self.current_pos), "Unexpected end of input"));
         };
         match next.kind {
-            Number(n) => {
+            Int(n) => {
                 Ok(Expr {
-                    kind: ExprKind::Literal(LitKind::Number(n)),
+                    kind: ExprKind::Literal(LitKind::Int(n)),
+                    span: next.span,
+                })
+            }
+            Double(n) => {
+                Ok(Expr {
+                    kind: ExprKind::Literal(LitKind::Double(n)),
                     span: next.span,
                 })
             }

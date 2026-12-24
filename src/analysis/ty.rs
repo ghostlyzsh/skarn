@@ -1,7 +1,8 @@
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Ty {
     Void,
-    Number,
+    Int,
+    Double,
     Text,
     Bool,
     Any,

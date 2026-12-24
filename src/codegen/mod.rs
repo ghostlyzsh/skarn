@@ -16,10 +16,11 @@ use crate::analysis::typed_ast::{BinOpKind, Block, CType, Call, Expr, ExprKind, 
 use crate::parser::ast::{ConcreteTy, EffectArg};
 
 const VOID_ID: u64 = 0;
-const NUMBER_ID: u64 = 1;
-const TEXT_ID: u64 = 2;
-const BOOL_ID: u64 = 3;
-const ARRAY_ID: u64 = 4;
+const INT_ID: u64 = 1;
+const DOUBLE_ID: u64 = 2;
+const TEXT_ID: u64 = 3;
+const BOOL_ID: u64 = 4;
+const ARRAY_ID: u64 = 5;
 
 
 #[derive(Debug, Clone, Copy)]
@@ -48,10 +49,15 @@ impl<'a> AnyValue<'a> {
         let value = context.context.i64_type().const_int(0, false);
         Self { type_id: void_id, value }
     }
-    pub fn new_number<'ctx: 'a>(context: &CodegenContext<'ctx, 'a>, value: f64) -> AnyValue<'a> {
-        let number_id = context.type_id_type.const_int(NUMBER_ID, false);
+    pub fn new_int<'ctx: 'a>(context: &CodegenContext<'ctx, 'a>, value: i64) -> AnyValue<'a> {
+        let int_id = context.type_id_type.const_int(INT_ID, false);
+        let value = context.value_type.const_int(value.cast_unsigned(), false);
+        Self { type_id: int_id, value }
+    }
+    pub fn new_double<'ctx: 'a>(context: &CodegenContext<'ctx, 'a>, value: f64) -> AnyValue<'a> {
+        let double_id = context.type_id_type.const_int(DOUBLE_ID, false);
         let value = context.value_type.const_int(value.to_bits(), false);
-        Self { type_id: number_id, value }
+        Self { type_id: double_id, value }
     }
     pub fn new_text<'ctx: 'a>(context: &CodegenContext<'ctx, 'a>, value: &String) -> AnyValue<'a> {
         let text_id = context.type_id_type.const_int(TEXT_ID, false);
@@ -587,8 +593,11 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
     }
     pub fn literal(&mut self, _expr: &Expr, lit_kind: &LitKind) -> Result<AnyValue<'a>> {
         match lit_kind {
-            LitKind::Number(n) => {
-                Ok(AnyValue::new_number(self, *n))
+            LitKind::Int(n) => {
+                Ok(AnyValue::new_int(self, *n))
+            }
+            LitKind::Double(n) => {
+                Ok(AnyValue::new_double(self, *n))
             }
             LitKind::Bool(value) => {
                 Ok(AnyValue::new_bool(self, *value))
