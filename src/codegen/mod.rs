@@ -10,9 +10,10 @@ use inkwell::{AddressSpace, IntPredicate, OptimizationLevel};
 use inkwell::llvm_sys::core::{LLVMGetCastOpcode};
 use inkwell::targets::{CodeModel, InitializationConfig, RelocMode, Target, TargetMachine};
 use inkwell::types::{AsTypeRef, BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType, IntType, StructType};
-use inkwell::values::{AnyValue as iAnyValue, AnyValueEnum, AsValueRef, BasicValueEnum, CallSiteValue, FunctionValue, InstructionOpcode, IntValue};
+use inkwell::values::{AnyValue as iAnyValue, AnyValueEnum, AsValueRef, BasicValue, BasicValueEnum, CallSiteValue, FunctionValue, InstructionOpcode, IntValue, PointerValue};
 use crate::analysis::BindingId;
 use crate::analysis::typed_ast::{BinOpKind, Block, CType, Call, Expr, ExprKind, LitKind, NativeFunctionArg, Variable};
+use crate::analysis::typed_ast::BinOpKind::Add;
 use crate::parser::ast::EffectArg;
 
 const VOID_ID: u64 = 0;
@@ -21,6 +22,17 @@ const TEXT_ID: u64 = 2;
 const BOOL_ID: u64 = 3;
 const ARRAY_ID: u64 = 4;
 
+
+#[derive(Debug, Clone, Copy)]
+pub struct AnyVariable<'ctx> {
+    pub type_id: PointerValue<'ctx>,
+    pub value: PointerValue<'ctx>,
+}
+impl<'a> AnyVariable<'a> {
+    pub fn new(type_id: PointerValue<'a>, value: PointerValue<'a>) -> AnyVariable<'a> {
+        Self { type_id, value }
+    }
+}
 /// AnyValue is essentially a tagged union.
 /// Type ids: 0: Void, 1: Number, 2: Text, 3: Bool, 4: Array
 #[derive(Debug, Clone, Copy)]
@@ -57,29 +69,35 @@ impl<'a> AnyValue<'a> {
         let value = context.value_type.const_int(if value { 1 } else { 0 }, false);
         Self { type_id: bool_id, value }
     }
-    pub fn new_array<'ctx: 'a>(context: &CodegenContext<'ctx, 'a>, size: usize) -> AnyValue<'a> {
+    pub fn new_array<'ctx: 'a>(context: &mut CodegenContext<'ctx, 'a>, size: usize) -> AnyValue<'a> {
         let type_id = context.type_id_type.const_int(ARRAY_ID, false);
         let value = unsafe {
             let int_type = context.context.i64_type();
             let malloc = context.get_malloc();
             let list_ptr = context.builder.build_call(
                 malloc,
-                &[int_type.const_int((size * size_of::<usize>()) as u64, false).into()],
+                &[int_type.const_int((size*2 * size_of::<usize>()) as u64, false).into()],
                 "",
             ).unwrap();
-            let list = context.get_list_ty().const_named_struct(&[int_type.const_int(size as u64, false).into(), list_ptr.try_as_basic_value().unwrap_basic()]);
+            let list_ty = context.get_list_ty();
+            let list = context.builder.build_insert_value(
+                list_ty.get_undef(),
+                int_type.const_int(size as u64, false),
+                0,
+                "",
+            ).unwrap();
+            let list = context.builder.build_insert_value(
+                list,
+                list_ptr.as_any_value_enum().into_pointer_value(),
+                1,
+                "",
+            ).unwrap();
             let ptr_to_list = context.builder.build_call(
                 malloc,
-                &[list.get_type().size_of().unwrap().into()],
+                &[list_ty.size_of().unwrap().into()],
                 "list_alloc",
-            ).unwrap();
-            let list_ptr = context.builder.build_gep(
-                list.get_type(),
-                ptr_to_list.as_any_value_enum().into_pointer_value(),
-                &[context.context.i64_type().const_int(0, false)],
-                "",
-            ).unwrap();
-            context.builder.build_store(list_ptr, list).unwrap();
+            ).unwrap().try_as_basic_value().unwrap_basic().into_pointer_value();
+            context.builder.build_store(ptr_to_list, list).unwrap();
             context.builder.build_ptr_to_int(ptr_to_list.as_any_value_enum().into_pointer_value(), context.context.i64_type(), "").unwrap()
         };
         Self {
@@ -143,7 +161,7 @@ pub struct CodegenContext<'ctx, 'a> {
 
     pub type_id_type: IntType<'ctx>,
     pub value_type: IntType<'ctx>,
-    pub named_values: HashMap<BindingId, (String, AnyValue<'a>)>,
+    pub named_values: HashMap<BindingId, (String, AnyVariable<'a>)>,
     pub list_ty: Option<StructType<'ctx>>,
     pub runtime_functions: HashMap<RuntimeFunction, FunctionValue<'ctx>>,
 }
@@ -207,12 +225,15 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
             llvm_func
         }
     }
-    pub fn get_list_ty(&self) -> StructType<'ctx> {
-        self.list_ty.unwrap_or({
+    pub fn get_list_ty(&mut self) -> StructType<'ctx> {
+        if let Some(list_ty) = self.list_ty {
+            list_ty
+        } else {
             let list = self.context.opaque_struct_type(".list");
             list.set_body(&[self.context.i64_type().as_basic_type_enum(), self.context.ptr_type(AddressSpace::default()).as_basic_type_enum()], false);
+            self.list_ty = Some(list);
             list
-        })
+        }
     }
 
     pub fn get_malloc(&self) -> FunctionValue<'ctx> {
@@ -224,11 +245,11 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
         function
     }
 
-    pub fn cast_value(&mut self, value: AnyValue<'a>, target_llvm_type: BasicTypeEnum<'a>) -> Result<AnyValue<'a>> {
+    pub fn cast_value(&mut self, value: AnyValue<'a>, target_llvm_type: BasicTypeEnum<'a>) -> Result<BasicValueEnum<'a>> {
         unsafe {
             if target_llvm_type.is_pointer_type() {
-                //let value_value = self.builder.build_int_to_ptr(value.value, target_llvm_type.into_pointer_type(), "cast_to_ptr")?;
-                return Ok(AnyValue { type_id: value.type_id, value: value.value });
+                let value_value = self.builder.build_int_to_ptr(value.value, target_llvm_type.into_pointer_type(), "cast_to_ptr")?;
+                return Ok(value_value.as_basic_value_enum());
             }
 
             let function = self.builder.get_insert_block().unwrap().get_parent().unwrap();
@@ -254,14 +275,14 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
             let phi = self.builder.build_phi(target_llvm_type, "cast_phi")?;
             phi.add_incoming(&[(&str_cast, str_bb), (&other_cast, other_bb)]);
 
-            Ok(AnyValue { type_id: value.type_id, value: phi.as_basic_value().into_int_value() })
+            Ok(phi.as_basic_value())
         }
     }
 
     // &CodegenContext reference is necessary to prevent double frees
     pub fn start_codegen(&mut self, exprs: Vec<Expr>) -> Result<FunctionValue> {
         let function_type = self.context.void_type().fn_type(&[], false);
-        let main = self.module.add_function(".main", function_type, None);
+        let main = self.module.add_function("main", function_type, None);
 
         let bb = self.context.append_basic_block(main, "entry");
         self.builder.position_at_end(bb);
@@ -337,7 +358,7 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
             self.builder.build_store(type_alloca, function.get_nth_param(i as u32*2).unwrap())?;
             let value_alloca = self.builder.build_alloca(self.value_type, &(arg.name.clone() + ".value"))?;
             self.builder.build_store(value_alloca, function.get_nth_param(i as u32*2 + 1).unwrap())?;
-            self.named_values.insert(arg.binding_id.unwrap(), (arg.name.clone(), AnyValue::new(type_alloca.const_to_int(self.type_id_type), value_alloca.const_to_int(self.value_type))));
+            self.named_values.insert(arg.binding_id.unwrap(), (arg.name.clone(), AnyVariable::new(type_alloca, value_alloca)));
         }
         self.emit_block(block)?;
         self.builder.build_return(None)?;
@@ -470,14 +491,14 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
         let alloca = if let Some(alloca) = self.named_values.get(&binding_id).map(|(_, alloca)| alloca) {
             *alloca
         } else {
-            AnyValue::new(
-                self.builder.build_alloca(self.type_id_type, &(variable.name.clone() + ".type"))?.const_to_int(self.type_id_type),
-                self.builder.build_alloca(self.value_type, &(variable.name.clone() + ".value"))?.const_to_int(self.value_type),
+            AnyVariable::new(
+                self.builder.build_alloca(self.type_id_type, &(variable.name.clone() + ".type"))?,
+                self.builder.build_alloca(self.value_type, &(variable.name.clone() + ".value"))?,
             )
         };
         let llvm_value = self.match_expr(value)?;
-        self.builder.build_store(alloca.type_id.const_to_pointer(self.context.ptr_type(AddressSpace::default())), llvm_value.type_id)?;
-        self.builder.build_store(alloca.value.const_to_pointer(self.context.ptr_type(AddressSpace::default())), llvm_value.value)?;
+        self.builder.build_store(alloca.type_id, llvm_value.type_id)?;
+        self.builder.build_store(alloca.value, llvm_value.value)?;
         // binding_id.unwrap() is safe here because the resolver is guaranteed to have worked
         self.named_values.insert(binding_id, (variable.name.clone(), alloca));
         Ok(llvm_value)
@@ -486,10 +507,9 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
     pub fn emit_variable(&mut self, _expr: &Expr, variable: &Variable) -> Result<AnyValue<'a>> {
         let binding_id = variable.binding_id;
         if let Some((name, alloca)) = self.named_values.get(&binding_id) {
-            let ptr_type = self.context.ptr_type(AddressSpace::default());
-            let type_id = self.builder.build_load(ptr_type, alloca.type_id.const_to_pointer(ptr_type),
+            let type_id = self.builder.build_load(self.type_id_type, alloca.type_id,
                                                   &(name.clone() + ".type"))?;
-            let value = self.builder.build_load(ptr_type, alloca.value.const_to_pointer(ptr_type),
+            let value = self.builder.build_load(self.value_type, alloca.value,
                                                &(name.clone() + ".value"))?;
             Ok(AnyValue { type_id: type_id.into_int_value(), value: value.into_int_value() })
         } else {
@@ -505,7 +525,7 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
             let arg_val = self.match_expr(arg)?;
             let param_type = ctype.as_llvm_type(self).expect("Found void type on native call");
             let arg_val = self.cast_value(arg_val, param_type)?;
-            value_args.push(arg_val.value.into());
+            value_args.push(arg_val.into());
         }
         let value = self.builder.build_call(function, &value_args, "")?;
 
@@ -567,17 +587,44 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
                 index_type,
                 "casted_index",
             )?.into_int_value();
+            let list = self.builder.build_in_bounds_gep(
+                self.get_list_ty(),
+                array_ptr,
+                &[self.context.i64_type().const_int(0, false), self.context.i32_type().const_int(1, false)],
+                "list_ptr"
+            )?;
+            let list = self.builder.build_load(ptr_type, list, "list")?.into_pointer_value();
+
+            let size = self.builder.build_in_bounds_gep(
+                self.get_list_ty(),
+                array_ptr,
+                &[self.context.i64_type().const_int(0, false), self.context.i32_type().const_int(0, false)],
+                "size_ptr"
+            )?;
+            let size = self.builder.build_load(self.context.i64_type(), size, "size")?.into_int_value();
+            let is_out_of_bounds = self.builder.build_int_compare(IntPredicate::UGE, index_value, size, "is_out_of_bounds")?;
+            let function = self.builder.get_insert_block().unwrap().get_parent().unwrap();
+
+            let out_of_bounds_bb = self.context.append_basic_block(function, "out_of_bounds");
+            let in_bounds_bb = self.context.append_basic_block(function, "in_bounds");
+            self.builder.build_conditional_branch(is_out_of_bounds, out_of_bounds_bb, in_bounds_bb)?;
+            self.builder.position_at_end(out_of_bounds_bb);
+            let out_of_bounds_func = self.module.get_function("array_out_of_bounds").unwrap();
+            self.builder.build_call(out_of_bounds_func, &[index_value.into(), size.into()], "")?;
+            self.builder.build_unreachable()?;
+
+            self.builder.position_at_end(in_bounds_bb);
             let index_type_id = self.builder.build_int_mul(index_value, index_type.const_int(2, false), "")?;
             let index_value = self.builder.build_int_add(index_type_id, index_type.const_int(1, false), "")?;
             let type_id = self.builder.build_in_bounds_gep(
-                self.value_type,
-                array_ptr,
+                self.context.i64_type(),
+                list,
                 &[index_type_id],
                 ""
             )?;
             let value = self.builder.build_in_bounds_gep(
-                self.value_type,
-                array_ptr,
+                self.context.i64_type(),
+                list,
                 &[index_value],
                 ""
             )?;
@@ -593,20 +640,27 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
     pub fn array(&mut self, exprs: &Vec<Expr>) -> Result<AnyValue<'a>> {
         unsafe {
             let values = exprs.iter().map(|e| self.match_expr(e)).collect::<Result<Vec<AnyValue>>>()?;
-            let array = AnyValue::new_array(self, values.len() * 2);
+            let array = AnyValue::new_array(self, values.len());
+            let array_ptr = self.builder.build_int_to_ptr(array.value, self.context.ptr_type(AddressSpace::default()), "")?;
             for (i, value) in values.iter().enumerate() {
-                let array_ptr = self.builder.build_int_to_ptr(array.value, self.context.ptr_type(AddressSpace::default()), "")?;
-                let element_type = self.builder.build_gep(
-                    self.value_type,
+                let list_ptr = self.builder.build_gep(
+                    self.get_list_ty(),
                     array_ptr,
-                    &[self.context.i64_type().const_int(0, false), self.context.i64_type().const_int((i * 2) as u64, false)],
+                    &[self.context.i64_type().const_int(0, false), self.context.i32_type().const_int(1, false)],
+                    "list_ptr"
+                )?;
+                let list = self.builder.build_load(self.context.ptr_type(AddressSpace::default()), list_ptr, "")?.into_pointer_value();
+                let element_type = self.builder.build_gep(
+                    self.context.i64_type(),
+                    list,
+                    &[self.context.i64_type().const_int((i * 2) as u64, false)],
                     "element.type"
                 )?;
                 let element_value = self.builder.build_gep(
-                    self.value_type,
-                    array_ptr,
-                    &[self.context.i64_type().const_int(0, false), self.context.i64_type().const_int((i * 2 + 1) as u64, false)],
-                    "element.value",
+                    self.context.i64_type(),
+                    list,
+                    &[self.context.i64_type().const_int((i * 2 + 1) as u64, false)],
+                    "element.value"
                 )?;
                 self.builder.build_store(element_type, value.type_id)?;
                 self.builder.build_store(element_value, value.value)?;

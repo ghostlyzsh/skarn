@@ -142,14 +142,17 @@ fn main() -> Result<()> {
     let mut codegen_context = CodegenContext::new(source_file, &context, &builder, &module);
 
     let output_path = "output.o";
-    unsafe {
-        codegen_context.start_codegen(typed_exprs.clone(), )?;
+    codegen_context.start_codegen(typed_exprs.clone(), )?;
 
-        codegen_context.module.print_to_stderr();
-        codegen_context.module.verify().map_err(|e| anyhow!("LLVM module verification failed: {:?}", e))?;
+    codegen_context.module.print_to_stderr();
+    codegen_context.module.verify().map_err(|e| {
+        for line in e.to_string().lines() {
+            eprintln!("{}", line);
+        }
+        std::process::exit(1);
+    })?;
 
-        codegen_context.target_machine.write_to_file(codegen_context.module, FileType::Object, Path::new(output_path))?;
-    }
+    codegen_context.target_machine.write_to_file(codegen_context.module, FileType::Object, Path::new(output_path))?;
 
     let scrt1 = command("gcc", &["-print-file-name=Scrt1.o"])?;
     let crti = command("gcc", &["-print-file-name=crti.o"])?;
