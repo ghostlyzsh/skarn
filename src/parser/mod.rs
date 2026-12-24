@@ -472,7 +472,40 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
                 _ => {}
             }
         }
-        self.equality()
+        let expr = self.equality()?;
+        if let Some(peek) = self.first() && let Ident(ident) = peek.kind {
+            match ident.as_str() {
+                "typeof" => {
+                    return self.typeof_expr(expr);
+                }
+                _ => {}
+            }
+        }
+        
+        Ok(expr)
+    }
+    pub fn typeof_expr(&mut self, expr: Expr) -> Result<Expr> {
+        self.next(); // consume 'typeof'
+        
+        if let Some(peek) = self.first() && let Ident(ident) = peek.kind {
+            let ty = match ident.as_str() {
+                "void" => ast::ConcreteTy::Void,
+                "number" => ast::ConcreteTy::Number,
+                "text" => ast::ConcreteTy::Text,
+                "bool" => ast::ConcreteTy::Bool,
+                "array" => ast::ConcreteTy::Array,
+                _ => {
+                    return Err(self.error(UnexpectedToken, peek.span, "Expected type after 'typeof'"));
+                }
+            };
+            self.next(); // consume type identifier
+            Ok(Expr {
+                span: Span::new(expr.span.start, peek.span.end),
+                kind: ExprKind::TypeOf(Box::new(expr), ty),
+            })
+        } else {
+            Err(self.error(UnexpectedToken, Span::at(self.current_pos), "Expected type after 'typeof'"))
+        }
     }
     pub fn call_expr(&mut self) -> Result<Expr> {
         let Token { span: start_span, .. } = self.next().unwrap(); // consume 'call'

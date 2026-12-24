@@ -161,6 +161,10 @@ impl Resolver {
                 self.resolve_expr(index)?;
                 Ok(())
             }
+            ExprKind::TypeOf(lhs, _) => {
+                self.resolve_expr(lhs)?;
+                Ok(())
+            }
         }
     }
     pub fn resolve_native(&mut self, name: &String) -> Option<(BindingId, CType)> {

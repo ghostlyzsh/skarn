@@ -5,6 +5,7 @@ use crate::analysis::BindingId;
 use crate::analysis::ty::Ty;
 use crate::codegen::CodegenContext;
 use crate::parser::ast;
+use crate::parser::ast::ConcreteTy;
 use crate::span::Span;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -29,6 +30,7 @@ pub enum ExprKind {
     Block(Block),
 
     BinOp(BinOpKind, Box<Expr>, Box<Expr>),
+    TypeOf(Box<Expr>, ConcreteTy),
     Subscript(Box<Expr>, Box<Expr>),
     Group(Box<Expr>),
     Call(Call),

@@ -160,7 +160,7 @@ AnyValue dynamic_ne(uint64_t lhs_type, uint64_t lhs_value, uint64_t rhs_type, ui
 }
 
 void array_out_of_bounds(uint64_t index, uint64_t size) {
-    printf("Array index out of bounds: index %ld, size %ld \n", index, size);
+    printf("Array index out of bounds: index %ld, len %ld \n", index, size);
     exit(1);
 }
 void expected_bool(uint64_t type_id) {

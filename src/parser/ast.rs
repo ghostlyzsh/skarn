@@ -1,5 +1,6 @@
 use std::ops::{Deref, DerefMut};
 use crate::analysis::BindingId;
+use crate::analysis::ty::Ty;
 use crate::analysis::typed_ast::CType;
 use crate::span::Span;
 
@@ -40,6 +41,7 @@ pub enum ExprKind {
 
     // expressions
     BinOp(BinOpKind, Box<Expr>, Box<Expr>),
+    TypeOf(Box<Expr>, ConcreteTy),
     Subscript(Box<Expr>, Box<Expr>),
     Call(Call),
     Group(Box<Expr>),
@@ -102,4 +104,23 @@ pub struct Variable {
     pub name: String,
     pub binding_id: Option<BindingId>,
     pub span: Span,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConcreteTy {
+    Void,
+    Number,
+    Text,
+    Bool,
+    Array,
+}
+impl From<ConcreteTy> for u64 {
+    fn from(value: ConcreteTy) -> Self {
+        match value {
+            ConcreteTy::Void => 0,
+            ConcreteTy::Number => 1,
+            ConcreteTy::Text => 2,
+            ConcreteTy::Bool => 3,
+            ConcreteTy::Array => 4,
+        }
+    }
 }

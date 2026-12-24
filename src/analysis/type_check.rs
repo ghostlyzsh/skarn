@@ -108,6 +108,13 @@ impl TypeChecker {
                     span: expr.span,
                 })
             }
+            ast::ExprKind::TypeOf(lhs, concrete_ty) => {
+                Ok(typed_ast::Expr {
+                    span: expr.span,
+                    ty: Ty::Bool,
+                    kind: typed_ast::ExprKind::TypeOf(Box::new(self.check_expr(lhs)?), *concrete_ty),
+                })
+            }
         }
     }
     pub fn check_if_stmt(&mut self, expr: &ast::Expr, cond: &ast::Expr, then: &ast::Block, else_expr: Option<&ast::Expr>) -> Result<typed_ast::Expr> {

@@ -14,7 +14,7 @@ use inkwell::values::{AnyValue as iAnyValue, AnyValueEnum, AsValueRef, BasicValu
 use crate::analysis::BindingId;
 use crate::analysis::typed_ast::{BinOpKind, Block, CType, Call, Expr, ExprKind, LitKind, NativeFunctionArg, Variable};
 use crate::analysis::typed_ast::BinOpKind::Add;
-use crate::parser::ast::EffectArg;
+use crate::parser::ast::{ConcreteTy, EffectArg};
 
 const VOID_ID: u64 = 0;
 const NUMBER_ID: u64 = 1;
@@ -337,6 +337,9 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
             ExprKind::Call(call) => {
                 self.emit_call(expr, call)
             }
+            ExprKind::TypeOf(lhs, ty) => {
+                self.type_of(lhs, ty)
+            }
             _ => {
                 Err(anyhow::anyhow!("Unimplemented expression"))
             }
@@ -411,7 +414,7 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
 
         let type_check = self.builder.build_int_compare(IntPredicate::NE, cond_val.type_id, type_id_type.const_int(BOOL_ID, false), "ifcond")?;
         self.builder.build_conditional_branch(type_check, type_error_bb, condition_bb)?;
-        self.builder.position_at_end(then_bb);
+        self.builder.position_at_end(type_error_bb);
         let type_check_func = self.module.get_function("expected_bool").unwrap();
         self.builder.build_call(type_check_func, &[cond_val.type_id.into()], "")?;
         self.builder.build_unreachable()?;
@@ -530,6 +533,15 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
         let value = self.builder.build_call(function, &value_args, "")?;
 
         Ok(AnyValue::new_from_value(self, call.return_type, value.as_any_value_enum())?)
+    }
+    pub fn type_of(&mut self, lhs: &Expr, ty: &ConcreteTy) -> Result<AnyValue<'a>> {
+        let lhs_val = self.match_expr(lhs)?;
+        let expected_type_id: u64 = (*ty).into();
+        let expected_type_id = self.type_id_type.const_int(expected_type_id, false);
+        let is_type = self.builder.build_int_compare(IntPredicate::EQ, lhs_val.type_id, expected_type_id, "")?;
+        let is_type = self.builder.build_cast(InstructionOpcode::ZExt, is_type, self.context.i64_type(), "")?.into_int_value();
+
+        Ok(AnyValue::new(self.context.i64_type().const_int(BOOL_ID, false), is_type))
     }
     pub fn bin_op(&mut self, _expr: &Expr, kind: &BinOpKind, lhs: &Expr, rhs: &Expr) -> Result<AnyValue<'a>> {
         let lhs_val = self.match_expr(lhs)?;
