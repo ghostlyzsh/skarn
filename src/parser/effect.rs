@@ -46,7 +46,9 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
                     TokenKind::Newline => {
                         return Err(self.error(ErrorKind::UnexpectedToken, token.span, "Expected ':' at end of effect declaration"));
                     }
-                    _ => {}
+                    _ => {
+                        return Err(self.error(ErrorKind::UnexpectedToken, token.span, "Unexpected token"));
+                    }
                 }
             } else {
                 return Err(self.error(ErrorKind::EarlyEof, Span::at(self.current_pos), "Expected ':' at end of effect declaration"));
@@ -73,7 +75,7 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
             if let TokenKind::Ident(ident) = token.kind {
                 ident
             } else {
-                return Err(self.error(ErrorKind::UnexpectedToken, token.span, "Expected argument name"));
+                return Err(self.error(ErrorKind::UnexpectedToken, token.span, "Invalid argument name"));
             }
         } else {
             return Err(self.error(ErrorKind::UnexpectedToken, Span::at(self.current_pos), "Expected argument name"));
@@ -81,6 +83,7 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
         self.next();
         if let Some(token) = self.first() {
             if let TokenKind::Gt = token.kind {} else {
+                self.next();
                 return Err(self.error(ErrorKind::UnexpectedToken, token.span, "Expected '>' after argument name"));
             }
         } else {
