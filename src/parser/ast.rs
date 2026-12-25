@@ -73,6 +73,7 @@ pub struct LValue {
 #[derive(Debug, Clone, PartialEq)]
 pub enum LValueKind {
     Variable(Variable),
+    Deref(Box<LValue>),
 }
 #[derive(Debug, Clone, PartialEq)]
 pub enum LitKind {

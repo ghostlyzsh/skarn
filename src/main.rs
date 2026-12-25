@@ -202,6 +202,8 @@ fn main() -> Result<()> {
     let mut executable = std::process::Command::new(options.output.unwrap_or("output".to_string()));
     let output = executable.output()?;
     println!("{}", String::from_utf8_lossy(&output.stdout).trim());
+    println!("Status: {}", output.status);
+    println!("{}", String::from_utf8_lossy(&output.stderr).trim());
     Ok(())
 }
 

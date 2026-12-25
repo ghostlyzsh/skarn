@@ -78,22 +78,12 @@ impl TypeChecker {
             }
             ast::ExprKind::Set(lvalue, value) => {
                 let typed_value = Box::new(self.check_expr(value)?);
-                match lvalue.kind {
-                    ast::LValueKind::Variable(ref var) => {
-                        Ok(typed_ast::Expr {
-                            kind: typed_ast::ExprKind::Set(typed_ast::LValue {
-                                kind: typed_ast::LValueKind::Variable(Variable {
-                                    name: var.name.clone(),
-                                    binding_id: var.binding_id.expect("Name resolution failed to provide binding id."),
-                                    span: var.span,
-                                }),
-                                span: var.span,
-                            }, typed_value),
-                            ty: Ty::Void,
-                            span: expr.span,
-                        })
-                    }
-                }
+                let lvalue = self.check_lvalue(lvalue)?;
+                Ok(typed_ast::Expr {
+                    span: expr.span,
+                    kind: typed_ast::ExprKind::Set(lvalue, typed_value),
+                    ty: Ty::Void,
+                })
             }
             ast::ExprKind::UnOp(op, rhs) => {
                 Ok(typed_ast::Expr {
@@ -147,6 +137,12 @@ impl TypeChecker {
                         binding_id: var.binding_id.expect("Name resolution failed to provide binding id."),
                         span: var.span,
                     }),
+                    span: lvalue.span,
+                })
+            }
+            ast::LValueKind::Deref(inner_lvalue) => {
+                Ok(typed_ast::LValue {
+                    kind: typed_ast::LValueKind::Deref(Box::new(self.check_lvalue(inner_lvalue)?)),
                     span: lvalue.span,
                 })
             }

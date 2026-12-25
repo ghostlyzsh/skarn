@@ -21,43 +21,44 @@ const DOUBLE_ID: u64 = 2;
 const TEXT_ID: u64 = 3;
 const BOOL_ID: u64 = 4;
 const ARRAY_ID: u64 = 5;
-const POINTER_ID: u64 = 6;
 
 #[derive(Debug, Clone, Copy)]
 pub struct AnyVariable<'ctx> {
     pub type_id: PointerValue<'ctx>,
+    pub type_id_ptr: Option<PointerValue<'ctx>>,
     pub value: PointerValue<'ctx>,
 }
 impl<'a> AnyVariable<'a> {
-    pub fn new(type_id: PointerValue<'a>, value: PointerValue<'a>) -> AnyVariable<'a> {
-        Self { type_id, value }
+    pub fn new(type_id: PointerValue<'a>, type_id_ptr: Option<PointerValue<'a>>, value: PointerValue<'a>) -> AnyVariable<'a> {
+        Self { type_id, type_id_ptr, value }
     }
 }
 /// AnyValue is essentially a tagged union.
-/// Type ids: 0: Void, 1: Number, 2: Text, 3: Bool, 4: Array
+/// Type ids: 0: Void, 1: Int, 2: Double, 3: Text, 4: Bool, 5: Array
 #[derive(Debug, Clone, Copy)]
 pub struct AnyValue<'ctx> {
     pub type_id: IntValue<'ctx>,
+    pub type_id_ptr: Option<PointerValue<'ctx>>,
     pub value: IntValue<'ctx>,
 }
 impl<'a> AnyValue<'a> {
     pub fn new(type_id: IntValue<'a>, value: IntValue<'a>) -> AnyValue<'a> {
-        Self { type_id, value }
+        Self { type_id, type_id_ptr: None, value }
     }
     pub fn new_void<'ctx: 'a>(context: &CodegenContext<'ctx, 'a>) -> Self {
         let void_id = context.type_id_type.const_int(VOID_ID, false);
         let value = context.context.i64_type().const_int(0, false);
-        Self { type_id: void_id, value }
+        Self { type_id: void_id, type_id_ptr: None, value }
     }
     pub fn new_int<'ctx: 'a>(context: &CodegenContext<'ctx, 'a>, value: i64) -> AnyValue<'a> {
         let int_id = context.type_id_type.const_int(INT_ID, false);
         let value = context.value_type.const_int(value.cast_unsigned(), false);
-        Self { type_id: int_id, value }
+        Self { type_id: int_id, type_id_ptr: None, value }
     }
     pub fn new_double<'ctx: 'a>(context: &CodegenContext<'ctx, 'a>, value: f64) -> AnyValue<'a> {
         let double_id = context.type_id_type.const_int(DOUBLE_ID, false);
         let value = context.value_type.const_int(value.to_bits(), false);
-        Self { type_id: double_id, value }
+        Self { type_id: double_id, type_id_ptr: None, value }
     }
     pub fn new_text<'ctx: 'a>(context: &CodegenContext<'ctx, 'a>, value: &String) -> AnyValue<'a> {
         let text_id = context.type_id_type.const_int(TEXT_ID, false);
@@ -67,12 +68,12 @@ impl<'a> AnyValue<'a> {
             global_var.set_constant(true);
             global_var.as_pointer_value().const_to_int(context.value_type)
         };
-        Self { type_id: text_id, value }
+        Self { type_id: text_id, type_id_ptr: None, value }
     }
     pub fn new_bool<'ctx: 'a>(context: &CodegenContext<'ctx, 'a>, value: bool) -> AnyValue<'a> {
         let bool_id = context.type_id_type.const_int(BOOL_ID, false);
         let value = context.value_type.const_int(if value { 1 } else { 0 }, false);
-        Self { type_id: bool_id, value }
+        Self { type_id: bool_id, type_id_ptr: None, value }
     }
     pub fn new_array<'ctx: 'a>(context: &mut CodegenContext<'ctx, 'a>, size: usize) -> AnyValue<'a> {
         let type_id = context.type_id_type.const_int(ARRAY_ID, false);
@@ -107,6 +108,7 @@ impl<'a> AnyValue<'a> {
         };
         Self {
             type_id,
+            type_id_ptr: None,
             value,
         }
     }
@@ -376,7 +378,7 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
             self.builder.build_store(type_alloca, function.get_nth_param(i as u32*2).unwrap())?;
             let value_alloca = self.builder.build_alloca(self.value_type, &(arg.name.clone() + ".value"))?;
             self.builder.build_store(value_alloca, function.get_nth_param(i as u32*2 + 1).unwrap())?;
-            self.named_values.insert(arg.binding_id.unwrap(), (arg.name.clone(), AnyVariable::new(type_alloca, value_alloca)));
+            self.named_values.insert(arg.binding_id.unwrap(), (arg.name.clone(), AnyVariable::new(type_alloca, None, value_alloca)));
         }
         self.emit_block(block)?;
         self.builder.build_return(None)?;
@@ -505,29 +507,65 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
     }
 
     pub fn set_expr(&mut self, _expr: &Expr, lvalue: &LValue, value: &Expr) -> Result<AnyValue<'a>> {
+        let llvm_value = self.match_expr(value)?;
+
+        let alloca = match lvalue.kind {
+            LValueKind::Variable(ref variable) => {
+                self.find_top_level_variable(variable, &llvm_value)?
+            }
+            LValueKind::Deref(ref inner_variable) => {
+                self.find_deref(inner_variable)?
+            }
+        };
+
+        self.builder.build_store(alloca.type_id, llvm_value.type_id)?;
+        self.builder.build_store(alloca.value, llvm_value.value)?;
+        Ok(llvm_value)
+    }
+    pub fn find_lvalue(&mut self, lvalue: &LValue) -> Result<AnyVariable<'a>> {
         match &lvalue.kind {
             LValueKind::Variable(variable) => {
-                self.set_variable(variable, value)
+                self.find_variable(variable)
+            }
+            LValueKind::Deref(inner_lvalue) => {
+                self.find_deref(inner_lvalue)
             }
         }
     }
-
-    pub fn set_variable(&mut self, variable: &Variable, value: &Expr) -> Result<AnyValue<'a>> {
+    pub fn find_deref(&mut self, inner_lvalue: &LValue) -> Result<AnyVariable<'a>> {
+        let inner_alloca = self.find_lvalue(inner_lvalue)?;
+        if let Some(type_id_ptr) = inner_alloca.type_id_ptr {
+            let type_id = self.builder.build_load(self.type_id_type, type_id_ptr, "deref_type")?.into_int_value();
+            let value = self.builder.build_load(self.value_type, inner_alloca.value, "deref_value")?.into_int_value();
+            let type_id = self.builder.build_int_to_ptr(type_id, self.context.ptr_type(AddressSpace::default()), "")?;
+            let value = self.builder.build_int_to_ptr(value, self.context.ptr_type(AddressSpace::default()), "")?;
+            Ok(AnyVariable::new(type_id_ptr, Some(type_id_ptr), value))
+        } else {
+            Err(anyhow!("Cannot dereference a non-pointer variable"))
+        }
+    }
+    pub fn find_variable(&mut self, variable: &Variable) -> Result<AnyVariable<'a>> {
+        let binding_id = variable.binding_id;
+        if let Some((_, alloca)) = self.named_values.get(&binding_id) {
+            Ok(*alloca)
+        } else {
+            Err(anyhow::anyhow!("Undefined variable: {}", variable.name))
+        }
+    }
+    pub fn find_top_level_variable(&mut self, variable: &Variable, value: &AnyValue<'a>) -> Result<AnyVariable<'a>> {
         let binding_id = variable.binding_id;
         let alloca = if let Some(alloca) = self.named_values.get(&binding_id).map(|(_, alloca)| alloca) {
             *alloca
         } else {
             AnyVariable::new(
                 self.builder.build_alloca(self.type_id_type, &(variable.name.clone() + ".type"))?,
+                value.type_id_ptr,
                 self.builder.build_alloca(self.value_type, &(variable.name.clone() + ".value"))?,
             )
         };
-        let llvm_value = self.match_expr(value)?;
-        self.builder.build_store(alloca.type_id, llvm_value.type_id)?;
-        self.builder.build_store(alloca.value, llvm_value.value)?;
         // binding_id.unwrap() is safe here because the resolver is guaranteed to have worked
         self.named_values.insert(binding_id, (variable.name.clone(), alloca));
-        Ok(llvm_value)
+        Ok(alloca)
     }
 
     pub fn emit_variable(&mut self, _expr: &Expr, variable: &Variable) -> Result<AnyValue<'a>> {
@@ -537,7 +575,7 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
                                                   &(name.clone() + ".type"))?;
             let value = self.builder.build_load(self.value_type, alloca.value,
                                                &(name.clone() + ".value"))?;
-            Ok(AnyValue { type_id: type_id.into_int_value(), value: value.into_int_value() })
+            Ok(AnyValue { type_id: type_id.into_int_value(), type_id_ptr: alloca.type_id_ptr, value: value.into_int_value() })
         } else {
             Err(anyhow::anyhow!("Undefined variable: {}", variable.name))
         }
@@ -573,7 +611,7 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
             let value = self.builder.build_int_to_ptr(rhs_val.value, self.context.ptr_type(AddressSpace::default()), "")?;
             let value = self.builder.build_load(self.value_type, value, "")?.into_int_value();
 
-            return Ok(AnyValue::new(type_id, value));
+            return Ok(AnyValue { type_id, type_id_ptr: rhs_val.type_id_ptr, value });
         }
         let runtime_function = match kind {
             UnOpKind::Not => RuntimeFunction::DynamicNot,
@@ -585,7 +623,7 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
 
         let type_id = self.builder.build_extract_value(value.as_any_value_enum().into_struct_value(), 0, "")?;
         let result = self.builder.build_extract_value(value.as_any_value_enum().into_struct_value(), 1, "")?;
-        Ok(AnyValue { type_id: type_id.into_int_value(), value: result.into_int_value() })
+        Ok(AnyValue::new(type_id.into_int_value(), result.into_int_value()))
     }
     pub fn un_op_lvalue(&mut self, kind: &UnOpLValueKind, lvalue: &LValue) -> Result<AnyValue<'a>> {
         match kind {
@@ -597,10 +635,13 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
                             let type_id = self.builder.build_load(self.type_id_type, alloca.type_id, "")?.into_int_value();
                             let type_id = self.builder.build_int_add(type_id, self.context.i64_type().const_int(0x0000000100000000, false), "")?;
                             let value = self.builder.build_ptr_to_int(alloca.value, self.value_type, "")?;
-                            Ok(AnyValue::new(type_id, value))
+                            Ok(AnyValue { type_id, type_id_ptr: Some(alloca.type_id), value })
                         } else {
                             Err(anyhow::anyhow!("Undefined variable: {}", var.name))
                         }
+                    }
+                    LValueKind::Deref(ref inner_lvalue) => {
+                        unimplemented!()
                     }
                 }
             }
@@ -627,7 +668,7 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
 
         let type_id = self.builder.build_extract_value(value.as_any_value_enum().into_struct_value(), 0, "")?;
         let result = self.builder.build_extract_value(value.as_any_value_enum().into_struct_value(), 1, "")?;
-        Ok(AnyValue { type_id: type_id.into_int_value(), value: result.into_int_value() })
+        Ok(AnyValue::new(type_id.into_int_value(), result.into_int_value()))
     }
     pub fn literal(&mut self, _expr: &Expr, lit_kind: &LitKind) -> Result<AnyValue<'a>> {
         match lit_kind {
@@ -711,6 +752,7 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
 
             Ok(AnyValue {
                 type_id,
+                type_id_ptr: None,
                 value,
             })
         }

@@ -64,11 +64,7 @@ impl Resolver {
             }
             ExprKind::Set(lvalue, value) => {
                 self.resolve_expr(value)?;
-                match lvalue.kind {
-                    LValueKind::Variable(ref mut var) => {
-                        var.binding_id = Some(self.resolve_or_create_variable(var));
-                    }
-                }
+                self.resolve_or_create_lvalue(lvalue)?;
 
                 Ok(())
             }
@@ -177,6 +173,17 @@ impl Resolver {
             }
         }
     }
+    pub fn resolve_or_create_lvalue(&mut self, lvalue: &mut LValue) -> Result<()> {
+        match lvalue.kind {
+            LValueKind::Variable(ref mut var) => {
+                var.binding_id = Some(self.resolve_or_create_variable(var));
+            }
+            LValueKind::Deref(ref mut lvalue) => {
+                self.resolve_or_create_lvalue(lvalue)?;
+            }
+        }
+        Ok(())
+    }
     pub fn resolve_lvalue(&mut self, lvalue: &mut LValue) -> Result<()> {
         match &mut lvalue.kind {
             LValueKind::Variable(var) => {
@@ -190,6 +197,9 @@ impl Resolver {
                         format!("Unresolved variable: \"{}\"", var.name),
                     ).into())
                 }
+            }
+            LValueKind::Deref(inner_lvalue) => {
+                self.resolve_lvalue(inner_lvalue)
             }
         }
     }

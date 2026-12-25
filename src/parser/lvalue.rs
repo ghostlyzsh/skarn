@@ -18,6 +18,14 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
                         kind: LValueKind::Variable(variable),
                     })
                 }
+                Star => {
+                    self.next();
+                    let lvalue = self.lvalue()?;
+                    Ok(LValue {
+                        span: Span::new(token.span.start, lvalue.span.end),
+                        kind: LValueKind::Deref(Box::new(lvalue)),
+                    })
+                }
                 _ => {
                     Err(self.error(InvalidLValue, token.span, "Expected an lvalue"))
                 }
