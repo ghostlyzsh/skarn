@@ -24,12 +24,13 @@ pub enum ExprKind {
     Effect(String, Vec<ast::EffectArg>, Block),
     EffectCall(String, Vec<Expr>),
     NativeFunction(String, BindingId, Vec<NativeFunctionArg>, bool, CType), // function name, argument names, is variadic
-    Set(Variable, Box<Expr>),
+    Set(LValue, Box<Expr>),
     If(Box<Expr>, Block, Option<Box<Expr>>),
     While(Box<Expr>, Block),
     Block(Block),
 
     UnOp(UnOpKind, Box<Expr>),
+    UnOpLValue(UnOpLValueKind, LValue),
     BinOp(BinOpKind, Box<Expr>, Box<Expr>),
     TypeOf(Box<Expr>, ConcreteTy),
     Subscript(Box<Expr>, Box<Expr>),
@@ -54,6 +55,15 @@ impl DerefMut for Block {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct LValue {
+    pub kind: LValueKind,
+    pub span: Span,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub enum LValueKind {
+    Variable(Variable),
+}
+#[derive(Debug, Clone, PartialEq)]
 pub enum LitKind {
     Int(i64),
     Double(f64),
@@ -75,12 +85,25 @@ impl From<ast::LitKind> for LitKind {
 pub enum UnOpKind {
     Neg,
     Not,
+    Deref,
+}
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum UnOpLValueKind {
+    Ref,
 }
 impl From<ast::UnOpKind> for UnOpKind {
     fn from(value: ast::UnOpKind) -> Self {
         match value {
             ast::UnOpKind::Neg => UnOpKind::Neg,
             ast::UnOpKind::Not => UnOpKind::Not,
+            ast::UnOpKind::Deref => UnOpKind::Deref,
+        }
+    }
+}
+impl From<ast::UnOpLValueKind> for UnOpLValueKind {
+    fn from(value: ast::UnOpLValueKind) -> Self {
+        match value {
+            ast::UnOpLValueKind::Ref => UnOpLValueKind::Ref,
         }
     }
 }

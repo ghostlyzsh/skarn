@@ -78,6 +78,7 @@ pub enum ErrorKind {
     ExpectedNewline,
     UnclosedString,
     IndentationError,
+    InvalidLValue,
 
     // analysis error
     UnresolvedVariable,

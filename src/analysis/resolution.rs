@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use crate::parser::ast::{Call, Expr, ExprKind, Variable};
+use crate::parser::ast::{Call, Expr, ExprKind, LValue, LValueKind, Variable};
 use anyhow::Result;
 use crate::analysis::BindingId;
 use crate::analysis::typed_ast::CType;
@@ -62,14 +62,21 @@ impl Resolver {
                     ).into())
                 }
             }
-            ExprKind::Set(var, value) => {
+            ExprKind::Set(lvalue, value) => {
                 self.resolve_expr(value)?;
-                var.binding_id = Some(self.resolve_or_create_variable(var));
+                match lvalue.kind {
+                    LValueKind::Variable(ref mut var) => {
+                        var.binding_id = Some(self.resolve_or_create_variable(var));
+                    }
+                }
 
                 Ok(())
             }
             ExprKind::UnOp(_, rhs) => {
                 self.resolve_expr(rhs)
+            }
+            ExprKind::UnOpLValue(_, lvalue) => {
+                self.resolve_lvalue(lvalue)
             }
             ExprKind::BinOp(_, lhs, rhs) => {
                 self.resolve_expr(lhs)?;
@@ -167,6 +174,22 @@ impl Resolver {
             ExprKind::TypeOf(lhs, _) => {
                 self.resolve_expr(lhs)?;
                 Ok(())
+            }
+        }
+    }
+    pub fn resolve_lvalue(&mut self, lvalue: &mut LValue) -> Result<()> {
+        match &mut lvalue.kind {
+            LValueKind::Variable(var) => {
+                if let Some(binding_id) = self.resolve_variable(var) {
+                    var.binding_id = Some(binding_id);
+                    Ok(())
+                } else {
+                    Err(PError::new(
+                        ErrorKind::UnresolvedVariable,
+                        lvalue.span,
+                        format!("Unresolved variable: \"{}\"", var.name),
+                    ).into())
+                }
             }
         }
     }

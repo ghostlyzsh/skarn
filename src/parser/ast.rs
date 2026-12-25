@@ -34,13 +34,14 @@ pub enum ExprKind {
     Effect(String, Vec<EffectArg>, Block),
     EffectCall(String, Vec<Expr>),
     NativeFunction(String, Option<BindingId>, Vec<NativeFunctionArg>, bool, CType), // bool: is variadic
-    Set(Variable, Box<Expr>),
+    Set(LValue, Box<Expr>),
     While(Box<Expr>, Block),
     If(Box<Expr>, Block, Option<Box<Expr>>),
     Block(Block),
 
     // expressions
     UnOp(UnOpKind, Box<Expr>),
+    UnOpLValue(UnOpLValueKind, LValue),
     BinOp(BinOpKind, Box<Expr>, Box<Expr>),
     TypeOf(Box<Expr>, ConcreteTy),
     Subscript(Box<Expr>, Box<Expr>),
@@ -65,6 +66,15 @@ impl DerefMut for Block {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct LValue {
+    pub kind: LValueKind,
+    pub span: Span,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub enum LValueKind {
+    Variable(Variable),
+}
+#[derive(Debug, Clone, PartialEq)]
 pub enum LitKind {
     Int(i64),
     Double(f64),
@@ -76,6 +86,11 @@ pub enum LitKind {
 pub enum UnOpKind {
     Neg,
     Not,
+    Deref,
+}
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum UnOpLValueKind {
+    Ref,
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum BinOpKind {

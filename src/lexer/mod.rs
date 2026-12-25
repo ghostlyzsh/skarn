@@ -47,6 +47,7 @@ pub enum TokenKind {
     Bang, // !
     BangEqual, // !=
     Percent, // %
+    And, // &
 
     // unexpected token for the interpreter
     Unknown,
@@ -235,6 +236,7 @@ impl<'a> Cursor<'a> {
             '[' => OpenSquare,
             ']' => CloseSquare,
             '%' => Percent,
+            '&' => And,
             _ => Unknown
         };
 

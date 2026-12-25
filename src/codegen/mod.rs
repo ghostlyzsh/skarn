@@ -12,7 +12,7 @@ use inkwell::targets::{CodeModel, InitializationConfig, RelocMode, Target, Targe
 use inkwell::types::{AsTypeRef, BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType, IntType, StructType};
 use inkwell::values::{AnyValue as iAnyValue, AnyValueEnum, AsValueRef, BasicValue, BasicValueEnum, CallSiteValue, FunctionValue, InstructionOpcode, IntValue, PointerValue};
 use crate::analysis::BindingId;
-use crate::analysis::typed_ast::{BinOpKind, Block, CType, Call, Expr, ExprKind, LitKind, NativeFunctionArg, UnOpKind, Variable};
+use crate::analysis::typed_ast::{BinOpKind, Block, CType, Call, Expr, ExprKind, LValue, LValueKind, LitKind, NativeFunctionArg, UnOpKind, UnOpLValueKind, Variable};
 use crate::parser::ast::{ConcreteTy, EffectArg};
 
 const VOID_ID: u64 = 0;
@@ -309,6 +309,9 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
             ExprKind::UnOp(kind, rhs) => {
                 self.un_op(expr, kind, rhs)
             }
+            ExprKind::UnOpLValue(kind, lvalue) => {
+                self.un_op_lvalue(kind, lvalue)
+            }
             ExprKind::BinOp(kind, lhs, rhs) => {
                 self.bin_op(expr, kind, lhs, rhs)
             }
@@ -501,7 +504,15 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
         Ok(AnyValue::new_void(self))
     }
 
-    pub fn set_expr(&mut self, _expr: &Expr, variable: &Variable, value: &Expr) -> Result<AnyValue<'a>> {
+    pub fn set_expr(&mut self, _expr: &Expr, lvalue: &LValue, value: &Expr) -> Result<AnyValue<'a>> {
+        match &lvalue.kind {
+            LValueKind::Variable(variable) => {
+                self.set_variable(variable, value)
+            }
+        }
+    }
+
+    pub fn set_variable(&mut self, variable: &Variable, value: &Expr) -> Result<AnyValue<'a>> {
         let binding_id = variable.binding_id;
         let alloca = if let Some(alloca) = self.named_values.get(&binding_id).map(|(_, alloca)| alloca) {
             *alloca
@@ -557,9 +568,17 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
     }
     pub fn un_op(&mut self, _expr: &Expr, kind: &UnOpKind, rhs: &Expr) -> Result<AnyValue<'a>> {
         let rhs_val = self.match_expr(rhs)?;
+        if *kind == UnOpKind::Deref {
+            let type_id = self.builder.build_int_sub(rhs_val.type_id, self.context.i64_type().const_int(0x0000000100000000, false), "")?;
+            let value = self.builder.build_int_to_ptr(rhs_val.value, self.context.ptr_type(AddressSpace::default()), "")?;
+            let value = self.builder.build_load(self.value_type, value, "")?.into_int_value();
+
+            return Ok(AnyValue::new(type_id, value));
+        }
         let runtime_function = match kind {
             UnOpKind::Not => RuntimeFunction::DynamicNot,
             UnOpKind::Neg => RuntimeFunction::DynamicNeg,
+            UnOpKind::Deref => unreachable!()
         };
         let dynamic_op = self.get_runtime_function(runtime_function);
         let value = self.builder.build_call(dynamic_op, &[rhs_val.type_id.into(), rhs_val.value.into()], "")?;
@@ -567,6 +586,25 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
         let type_id = self.builder.build_extract_value(value.as_any_value_enum().into_struct_value(), 0, "")?;
         let result = self.builder.build_extract_value(value.as_any_value_enum().into_struct_value(), 1, "")?;
         Ok(AnyValue { type_id: type_id.into_int_value(), value: result.into_int_value() })
+    }
+    pub fn un_op_lvalue(&mut self, kind: &UnOpLValueKind, lvalue: &LValue) -> Result<AnyValue<'a>> {
+        match kind {
+            UnOpLValueKind::Ref => {
+                match lvalue.kind {
+                    LValueKind::Variable(ref var) => {
+                        let binding_id = var.binding_id;
+                        if let Some((_, alloca)) = self.named_values.get(&binding_id) {
+                            let type_id = self.builder.build_load(self.type_id_type, alloca.type_id, "")?.into_int_value();
+                            let type_id = self.builder.build_int_add(type_id, self.context.i64_type().const_int(0x0000000100000000, false), "")?;
+                            let value = self.builder.build_ptr_to_int(alloca.value, self.value_type, "")?;
+                            Ok(AnyValue::new(type_id, value))
+                        } else {
+                            Err(anyhow::anyhow!("Undefined variable: {}", var.name))
+                        }
+                    }
+                }
+            }
+        }
     }
     pub fn bin_op(&mut self, _expr: &Expr, kind: &BinOpKind, lhs: &Expr, rhs: &Expr) -> Result<AnyValue<'a>> {
         let lhs_val = self.match_expr(lhs)?;

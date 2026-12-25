@@ -1,6 +1,6 @@
 use crate::lexer::{Token, TokenKind};
 use crate::lexer::TokenKind::*;
-use crate::parser::ast::{BinOpKind, Block, Call, ConcreteTy, Effect, Expr, ExprKind, LitKind, NativeFunctionArg, UnOpKind, Variable};
+use crate::parser::ast::{BinOpKind, Block, Call, ConcreteTy, Effect, Expr, ExprKind, LValue, LValueKind, LitKind, NativeFunctionArg, UnOpKind, UnOpLValueKind, Variable};
 use anyhow::{Error, Result};
 use crate::analysis::typed_ast::CType;
 use crate::span::error::{ErrorKind, PError};
@@ -9,6 +9,7 @@ use crate::span::{SourceFile, Span};
 
 pub mod ast;
 pub mod effect;
+pub mod lvalue;
 
 pub struct Parser<T: Iterator<Item = Token>> {
     tokenizer: T,
@@ -412,13 +413,7 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
         // unwrap safe because we just confirmed this token exists
         let Token { span: start_span, .. } = self.next().unwrap();
 
-        let first_span = if let Some(Token { kind, span }) = self.first() && kind == OpenBrace {
-            span
-        } else {
-            return Err(self.error(UnexpectedToken, Span::at(self.current_pos), "Expected opening brace \'{\' for variable"));
-        };
-        self.next();
-        let variable = self.variable(first_span.start)?;
+        let lvalue = self.lvalue()?;
 
         if let Some(Token { kind, span }) = self.first() {
             if let Ident(ident) = kind && ident == "to" {} else {
@@ -435,7 +430,7 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
 
         Ok(Expr {
             span: Span::new(start_span.start, expr.span.end),
-            kind: ExprKind::Set(variable, Box::new(expr)),
+            kind: ExprKind::Set(lvalue, Box::new(expr)),
         })
     }
     pub fn block(&mut self) -> Result<Block> {
@@ -691,7 +686,7 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
         Ok(lhs)
     }
     pub fn unary(&mut self) -> Result<Expr> {
-        if let Some(Token { kind, .. }) = self.first() && (kind == Bang || kind == Minus) {
+        if let Some(Token { kind, .. }) = self.first() && (kind == Bang || kind == Minus || kind == Star) {
             let op = self.next().unwrap();
             let rhs = self.unary()?;
             match op.kind {
@@ -702,6 +697,21 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
                 Minus => return Ok(Expr {
                     span: Span::new(op.span.start, rhs.span.end),
                     kind: ExprKind::UnOp(UnOpKind::Neg, Box::new(rhs)),
+                }),
+                Star => return Ok(Expr {
+                    span: Span::new(op.span.start, rhs.span.end),
+                    kind: ExprKind::UnOp(UnOpKind::Deref, Box::new(rhs)),
+                }),
+                _ => {}
+            }
+        }
+        if let Some(Token { kind, .. }) = self.first() && (kind == And) {
+            let op = self.next().unwrap();
+            let rhs = self.lvalue()?;
+            match op.kind {
+                And => return Ok(Expr {
+                    span: Span::new(op.span.start, rhs.span.end),
+                    kind: ExprKind::UnOpLValue(UnOpLValueKind::Ref, rhs),
                 }),
                 _ => {}
             }

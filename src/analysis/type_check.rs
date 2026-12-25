@@ -76,21 +76,35 @@ impl TypeChecker {
             ast::ExprKind::While(cond, block) => {
                 self.check_while_stmt(expr, cond, block)
             }
-            ast::ExprKind::Set(var, value) => {
+            ast::ExprKind::Set(lvalue, value) => {
                 let typed_value = Box::new(self.check_expr(value)?);
-                Ok(typed_ast::Expr {
-                    kind: typed_ast::ExprKind::Set(Variable {
-                        name: var.name.clone(),
-                        binding_id: var.binding_id.expect("Name resolution failed to provide binding id."),
-                        span: var.span,
-                    }, typed_value),
-                    ty: Ty::Void,
-                    span: expr.span,
-                })
+                match lvalue.kind {
+                    ast::LValueKind::Variable(ref var) => {
+                        Ok(typed_ast::Expr {
+                            kind: typed_ast::ExprKind::Set(typed_ast::LValue {
+                                kind: typed_ast::LValueKind::Variable(Variable {
+                                    name: var.name.clone(),
+                                    binding_id: var.binding_id.expect("Name resolution failed to provide binding id."),
+                                    span: var.span,
+                                }),
+                                span: var.span,
+                            }, typed_value),
+                            ty: Ty::Void,
+                            span: expr.span,
+                        })
+                    }
+                }
             }
             ast::ExprKind::UnOp(op, rhs) => {
                 Ok(typed_ast::Expr {
                     kind: typed_ast::ExprKind::UnOp((*op).into(), Box::new(self.check_expr(rhs)?)),
+                    ty: Ty::Any,
+                    span: expr.span,
+                })
+            }
+            ast::ExprKind::UnOpLValue(op, lvalue) => {
+                Ok(typed_ast::Expr {
+                    kind: typed_ast::ExprKind::UnOpLValue((*op).into(), self.check_lvalue(lvalue)?),
                     ty: Ty::Any,
                     span: expr.span,
                 })
@@ -120,6 +134,20 @@ impl TypeChecker {
                     span: expr.span,
                     ty: Ty::Bool,
                     kind: typed_ast::ExprKind::TypeOf(Box::new(self.check_expr(lhs)?), concrete_ty.clone()),
+                })
+            }
+        }
+    }
+    pub fn check_lvalue(&mut self, lvalue: &ast::LValue) -> Result<typed_ast::LValue> {
+        match &lvalue.kind {
+            ast::LValueKind::Variable(var) => {
+                Ok(typed_ast::LValue {
+                    kind: typed_ast::LValueKind::Variable(Variable {
+                        name: var.name.clone(),
+                        binding_id: var.binding_id.expect("Name resolution failed to provide binding id."),
+                        span: var.span,
+                    }),
+                    span: lvalue.span,
                 })
             }
         }
