@@ -138,11 +138,42 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
     pub fn effect(&mut self, kind: CallableKind) -> Result<Expr> {
         // because top level effects are processed before this, we know the top level syntax is correct
         let Token { span: start_span, .. } = self.next().unwrap(); // consume 'effect'
-        let ident = if let Some(Token { kind: Ident(ident), .. }) = self.next() {
+        let ident = if let Some(Token { kind: Ident(ident), .. }) = self.first() {
+            self.next();
             ident
+        } else if kind == CallableKind::Expression {
+            loop {
+                if let Some(next) = self.first() {
+                    match next.kind {
+                        Lt => {
+                            self.next(); // consume the '<'
+                            let _ = self.effect_arg(next.clone());
+                        }
+                        Ident(_) => break,
+                        Newline => {
+                            return Err(self.error(UnexpectedToken, next.span, "Expected identifier in expression declaration"));
+                        }
+                        _ => {
+                            self.next();
+                        }
+                    }
+                } else {
+                    return Err(self.error(UnexpectedToken, Span::at(self.current_pos), "Expected identifier in expression declaration"));
+                }
+            }
+            if let Some(next) = self.next() {
+                if let Ident(ident) = next.kind {
+                    ident
+                } else {
+                    return Err(self.error(UnexpectedToken, Span::new(start_span.start, next.span.end), "Expected identifier in expression declaration"));
+                }
+            } else {
+                return Err(self.error(UnexpectedToken, Span::at(self.current_pos), "Expected identifier in expression declaration"));
+            }
         } else {
             return Err(self.error(UnexpectedToken, Span::at(self.current_pos), "Expected effect name"));
         };
+        println!("Parsing effect: {}", ident);
         if let Some(effects) = self.effects.clone() {
             let Some(effect) = effects.iter().find(|effect| effect.name == ident) else {
                 return Err(self.error(Confused, Span::at(self.current_pos), "Something went wrong: Effect not found"));
@@ -559,6 +590,22 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
             match ident.as_str() {
                 "typeof" => {
                     return self.typeof_expr(expr);
+                }
+                name if let Some(Some(effect)) = self.effects.as_ref()
+                    .map(|effects| effects.iter().find(|effect| effect.name == name && effect.kind == CallableKind::Expression)) => {
+                    let effect = effect.clone();
+                    // arg count - 1 because the first arg is the expression already parsed
+                    let mut effect = self.effect_call(
+                        effect.kind,
+                        effect.parts.iter().filter(|part| matches!(part, CallablePart::Arg(_))).count() - 1,
+                        &mut effect.parts.iter().skip(2),
+                    )?;
+                    let ExprKind::CallableCall(_, _, args) = &mut effect.kind else {
+                        return Err(self.error(Confused, Span::at(self.current_pos), "Something went wrong: Effect call did not return CallableCall"));
+                    };
+                    args.insert(0, expr);
+
+                    return Ok(effect);
                 }
                 _ => {}
             }
