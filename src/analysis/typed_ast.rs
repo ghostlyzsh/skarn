@@ -1,6 +1,6 @@
 use std::fmt::Display;
 use std::ops::{Deref, DerefMut};
-use inkwell::types::{AnyType, AnyTypeEnum, BasicType, BasicTypeEnum};
+use inkwell::types::{BasicType, BasicTypeEnum};
 use crate::analysis::BindingId;
 use crate::analysis::ty::Ty;
 use crate::codegen::CodegenContext;

@@ -1,5 +1,5 @@
 use crate::lexer::{Token, TokenKind};
-use crate::parser::ast::{Effect, EffectArg};
+use crate::parser::ast::{Effect, EffectArg, EffectPart};
 use crate::parser::Parser;
 use anyhow::*;
 use crate::span::error::ErrorKind;
@@ -30,14 +30,52 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
         } else {
             return Err(self.error(ErrorKind::UnexpectedToken, effect_name_token.span, "Expected effect name"));
         };
-        let mut effect_args = Vec::new();
+        let mut effect_parts = Vec::new();
         loop {
             if let Some(token) = self.first() {
                 match token.kind {
                     TokenKind::Lt => {
                         self.next(); // consume the '<'
                         let arg = self.effect_arg(token.clone())?;
-                        effect_args.push(arg);
+                        effect_parts.push(EffectPart::Arg(arg));
+                    }
+                    TokenKind::Ident(ident) => {
+                        self.next(); // consume the identifier
+                        effect_parts.push(EffectPart::Ident(ident));
+                    }
+                    TokenKind::OpenSquare => {
+                        self.next(); // consume the '['
+                        let mut effect_part_list = Vec::new();
+                        let mut loop_count = 0;
+                        loop {
+                            let Some(token) = self.next() else {
+                                return Err(self.error(ErrorKind::UnexpectedToken, Span::at(self.current_pos), "Expected closing ']'"));
+                            };
+                            match token.kind {
+                                TokenKind::Ident(ident) => {
+                                    effect_part_list.push(EffectPart::Ident(ident));
+                                }
+                                TokenKind::Lt => {
+                                    if loop_count == 0 {
+                                        return Err(self.error(ErrorKind::UnexpectedToken, token.span, "Argument cannot be first element of an optional part"));
+                                    }
+                                    let arg = self.effect_arg(token.clone())?;
+                                    effect_parts.push(EffectPart::Arg(arg));
+                                }
+                                TokenKind::CloseSquare => break,
+                                TokenKind::Newline => {
+                                    return Err(self.error(ErrorKind::UnexpectedToken, token.span, "Expected closing ']'"));
+                                },
+                                _ => {
+                                    return Err(self.error(ErrorKind::UnexpectedToken, token.span, "Unexpected token"));
+                                }
+                            }
+                            loop_count += 1;
+                        }
+                        if effect_part_list.is_empty() {
+                            return Err(self.error(ErrorKind::UnexpectedToken, token.span, "Optional statement should not be empty"));
+                        }
+                        effect_parts.push(EffectPart::Optional(effect_part_list));
                     }
                     TokenKind::Colon => {
                         self.next(); // consume the ':'
@@ -66,7 +104,7 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
 
         Ok(Effect {
             name: effect_name,
-            args: effect_args,
+            parts: effect_parts,
             span: Span::new(effect_ident.span.start, effect_name_token.span.end),
         })
     }

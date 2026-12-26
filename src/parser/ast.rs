@@ -1,14 +1,19 @@
 use std::ops::{Deref, DerefMut};
 use crate::analysis::BindingId;
-use crate::analysis::ty::Ty;
 use crate::analysis::typed_ast::CType;
 use crate::span::Span;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Effect {
     pub name: String,
-    pub args: Vec<EffectArg>,
+    pub parts: Vec<EffectPart>,
     pub span: Span,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub enum EffectPart {
+    Ident(String),
+    Arg(EffectArg),
+    Optional(Vec<EffectPart>),
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct EffectArg {

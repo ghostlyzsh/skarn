@@ -1,6 +1,6 @@
 use crate::lexer::{Token, TokenKind};
 use crate::lexer::TokenKind::*;
-use crate::parser::ast::{BinOpKind, Block, Call, ConcreteTy, Effect, Expr, ExprKind, LValue, LValueKind, LitKind, NativeFunctionArg, UnOpKind, UnOpLValueKind, Variable};
+use crate::parser::ast::{BinOpKind, Block, Call, ConcreteTy, Effect, EffectPart, Expr, ExprKind, LitKind, NativeFunctionArg, UnOpKind, UnOpLValueKind, Variable};
 use anyhow::{Error, Result};
 use crate::analysis::typed_ast::CType;
 use crate::span::error::{ErrorKind, PError};
@@ -149,7 +149,10 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
             self.indentation_stack.pop();
             Ok(Expr {
                 span: Span::new(start_span.start, block.span.end),
-                kind: ExprKind::Effect(effect.name.clone(), effect.args.clone(), block),
+                kind: ExprKind::Effect(effect.name.clone(), effect.parts.iter().filter_map(|p| match p {
+                    EffectPart::Arg(arg) => Some(arg.clone()),
+                    _ => None,
+                }).collect::<Vec<_>>(), block),
             })
         } else {
             Err(self.error(Confused, Span::at(self.current_pos), "Something went wrong: Parser not given effects"))
@@ -163,6 +166,7 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
         let effects = self.effects.as_ref().unwrap().clone();
         let effect = effects.iter().find(|effect| effect.name == name).unwrap();
 
+        let mut effect_parts_iter = effect.parts.iter();
         let mut expr_args = Vec::new();
         loop {
             if self.is_eof() {
@@ -172,9 +176,9 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
                 self.next();
                 break;
             }
-            expr_args.push(self.expr()?);
+            self.parse_effect_part(&mut effect_parts_iter, &mut expr_args)?;
         }
-        if expr_args.len() != effect.args.len() {
+        if expr_args.len() != effect.parts.iter().filter(|p| matches!(p, EffectPart::Arg(_))).count() {
             return Err(self.error(UnexpectedToken, Span::at(self.current_pos), "Received wrong number of arguments for effect call"));
         }
 
@@ -182,6 +186,59 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
             span: Span::new(start_span.start, expr_args.last().map(|expr| expr.span.end).unwrap_or(start_span.end)),
             kind: ExprKind::EffectCall(name.clone(), expr_args),
         })
+    }
+    pub fn parse_effect_part<'a>(&mut self, effect_parts: &mut impl Iterator<Item = &'a EffectPart>, expr_args: &mut Vec<Expr>) -> Result<()> {
+        let Some(next_part) = effect_parts.next() else {
+            return Err(self.error(UnexpectedToken, Span::at(self.current_pos), "Received wrong number of arguments for effect call"));
+        };
+        match next_part {
+            EffectPart::Ident(part_ident) => {
+                if let Some(Token { kind: Ident(ident), .. }) = self.first() && ident == *part_ident {
+                    self.next(); // consume identifier
+                } else {
+                    return Err(self.error(UnexpectedToken, Span::at(self.current_pos), "Expected identifier for effect call"));
+                }
+            }
+            EffectPart::Optional(effect_parts) => {
+                // error is thrown earlier if effect_parts is empty, so unwrap is safe
+                let first = effect_parts.first().expect("Optional effect parts was empty");
+
+                self.parse_optional_part(first, &mut effect_parts.iter(), expr_args)?;
+            }
+            EffectPart::Arg(_) => {
+                expr_args.push(self.expr()?);
+            }
+        }
+        Ok(())
+    }
+    pub fn parse_optional_part<'a>(&mut self, first: &EffectPart, effect_parts: &mut (impl Iterator<Item = &'a EffectPart> + Clone), expr_args: &mut Vec<Expr>) -> Result<bool> {
+        effect_parts.next(); // consume first
+        match first {
+            EffectPart::Ident(part_ident) => {
+                if let Some(Token { kind: Ident(ident), .. }) = self.first() && ident == *part_ident {
+                    self.next(); // consume ident
+                } else {
+                    return Ok(false);
+                }
+            }
+            EffectPart::Arg(_) => unreachable!(),
+            EffectPart::Optional(optional) => {
+                let first = optional.first().expect("Optional effect parts was empty");
+
+                self.parse_optional_part(first, &mut optional.iter(), expr_args)?;
+            }
+        }
+        // now we know we're in this optional
+        loop {
+            if self.is_eof() {
+                break;
+            }
+            if effect_parts.clone().next().is_none() {
+                break;
+            }
+            self.parse_effect_part(effect_parts, expr_args)?;
+        }
+        Ok(true)
     }
     pub fn native_function(&mut self) -> Result<Expr> {
         let Token { span: start_span, .. } = self.next().unwrap(); // consume 'native'

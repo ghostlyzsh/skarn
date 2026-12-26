@@ -4,13 +4,11 @@ pub mod span;
 pub mod codegen;
 pub mod analysis;
 
-use std::ffi::{CStr, CString};
 use std::path::Path;
 use std::process::Output;
 use anyhow::{anyhow, Result};
 use clap::Parser as ClapParser;
 use inkwell::context::Context;
-use inkwell::llvm_sys::target_machine::LLVMCodeGenFileType;
 use inkwell::targets::FileType;
 use crate::analysis::resolution::Resolver;
 use crate::codegen::CodegenContext;
@@ -63,6 +61,7 @@ fn main() -> Result<()> {
     if did_error {
         return Ok(());
     }
+    println!("{:#?}", effects);
 
     let mut parser = Parser::new(tokenize(&contents, 0), source_file.clone()).with_effects(effects);
     let mut exprs_result = Vec::new();
