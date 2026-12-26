@@ -76,6 +76,13 @@ impl TypeChecker {
             ast::ExprKind::While(cond, block) => {
                 self.check_while_stmt(expr, cond, block)
             }
+            ast::ExprKind::Return(inner_expr) => {
+                Ok(typed_ast::Expr {
+                    span: expr.span,
+                    ty: Ty::Void,
+                    kind: typed_ast::ExprKind::Return(Box::new(self.check_expr(inner_expr)?))
+                })
+            }
             ast::ExprKind::Set(lvalue, value) => {
                 let typed_value = Box::new(self.check_expr(value)?);
                 let lvalue = self.check_lvalue(lvalue)?;

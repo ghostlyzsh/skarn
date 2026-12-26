@@ -28,6 +28,7 @@ pub enum ExprKind {
     If(Box<Expr>, Block, Option<Box<Expr>>),
     While(Box<Expr>, Block),
     Block(Block),
+    Return(Box<Expr>),
 
     UnOp(UnOpKind, Box<Expr>),
     UnOpLValue(UnOpLValueKind, LValue),

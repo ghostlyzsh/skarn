@@ -13,7 +13,7 @@ use inkwell::types::{AsTypeRef, BasicMetadataTypeEnum, BasicType, BasicTypeEnum,
 use inkwell::values::{AnyValue as iAnyValue, AnyValueEnum, AsValueRef, BasicValue, BasicValueEnum, FunctionValue, InstructionOpcode, IntValue, PointerValue};
 use crate::analysis::BindingId;
 use crate::analysis::typed_ast::{BinOpKind, Block, CType, Call, Expr, ExprKind, LValue, LValueKind, LitKind, NativeFunctionArg, UnOpKind, UnOpLValueKind, Variable};
-use crate::parser::ast::{ConcreteTy, CallableArg};
+use crate::parser::ast::{ConcreteTy, CallableArg, CallableKind};
 
 const VOID_ID: u64 = 0;
 const INT_ID: u64 = 1;
@@ -170,6 +170,7 @@ pub struct CodegenContext<'ctx, 'a> {
 
     pub type_id_type: IntType<'ctx>,
     pub value_type: IntType<'ctx>,
+    pub any_value_type: StructType<'ctx>,
     pub named_values: HashMap<BindingId, (String, AnyVariable<'a>)>,
     pub list_ty: Option<StructType<'ctx>>,
     pub runtime_functions: HashMap<RuntimeFunction, FunctionValue<'ctx>>,
@@ -178,6 +179,7 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
     pub fn new(source_file: SourceFile, context: &'ctx Context, builder: &'a Builder<'ctx>, module: &'a Module<'ctx>) -> Self {
         let type_id_type = context.i64_type();
         let value_type = context.i64_type();
+        let any_value_type = context.struct_type(&[type_id_type.into(), value_type.into()], false);
 
         let target_triple = TargetMachine::get_default_triple();
         Target::initialize_all(&InitializationConfig::default());
@@ -205,6 +207,7 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
             target_machine,
             type_id_type,
             value_type,
+            any_value_type,
             named_values: HashMap::new(),
             list_ty: None,
             runtime_functions: HashMap::new(),
@@ -333,6 +336,9 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
             ExprKind::While(cond, block) => {
                 self.while_stmt(cond, block)
             }
+            ExprKind::Return(inner_expr) => {
+                self.return_stmt(inner_expr)
+            }
             ExprKind::Set(variable, value) => {
                 self.set_expr(expr, variable, value)
             }
@@ -342,11 +348,11 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
             ExprKind::Group(inner) => {
                 self.match_expr(inner)
             }
-            ExprKind::Callable(_, name, args, block) => {
-                self.effect_decl(name, args, block)
+            ExprKind::Callable(kind, name, args, block) => {
+                self.effect_decl(*kind, name, args, block)
             }
-            ExprKind::CallableCall(_, name, args) => {
-                self.effect_call(name, args)
+            ExprKind::CallableCall(kind, name, args) => {
+                self.callable_call(kind, name, args)
             }
             ExprKind::NativeFunction(name, binding_id, args, is_variadic, return_type) => {
                 self.native_function(name, binding_id, args, *is_variadic, *return_type)
@@ -363,12 +369,16 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
         }
     }
 
-    pub fn effect_decl(&mut self, name: &String, args: &Vec<CallableArg>, block: &Block) -> Result<AnyValue<'a>> {
+    pub fn effect_decl(&mut self, kind: CallableKind, name: &String, args: &Vec<CallableArg>, block: &Block) -> Result<AnyValue<'a>> {
         // For now, just emit the block of the effect
         let orig_bb = self.builder.get_insert_block().unwrap();
 
         let param_types = args.iter().map(|_| [self.type_id_type.as_basic_type_enum().into(), self.value_type.as_basic_type_enum().into()]).flatten().collect::<Vec<_>>();
-        let function_type = self.context.void_type().fn_type(&param_types, false);
+        let function_type = if kind == CallableKind::Effect {
+            self.context.void_type().fn_type(&param_types, false)
+        } else {
+            self.any_value_type.fn_type(&param_types, false)
+        };
         let function = self.module.add_function(name, function_type, None);
         let bb = self.context.append_basic_block(function, "entry");
 
@@ -381,12 +391,14 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
             self.named_values.insert(arg.binding_id.unwrap(), (arg.name.clone(), AnyVariable::new(type_alloca, None, value_alloca)));
         }
         self.emit_block(block)?;
-        self.builder.build_return(None)?;
+        if kind == CallableKind::Effect {
+            self.builder.build_return(None)?;
+        }
         self.builder.position_at_end(orig_bb);
         Ok(AnyValue::new_void(self))
     }
 
-    pub fn effect_call(&mut self, name: &String, args: &Vec<Expr>) -> Result<AnyValue<'a>> {
+    pub fn callable_call(&mut self, kind: &CallableKind, name: &String, args: &Vec<Expr>) -> Result<AnyValue<'a>> {
         let function = self.module.get_function(name).unwrap();
 
         let mut value_args = Vec::new();
@@ -396,9 +408,19 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
             value_args.push(arg.value.into());
         }
 
-        self.builder.build_call(function, value_args.as_slice(), "")?;
+        match kind {
+            CallableKind::Effect => {
+                self.builder.build_call(function, value_args.as_slice(), "")?;
+                Ok(AnyValue::new_void(self))
+            }
+            CallableKind::Expression => {
+                let result = self.builder.build_call(function, value_args.as_slice(), "")?.as_any_value_enum().into_struct_value();
+                let type_id = self.builder.build_extract_value(result, 0, "result_type")?.into_int_value();
+                let value = self.builder.build_extract_value(result, 1, "result_value")?.into_int_value();
+                Ok(AnyValue { type_id, type_id_ptr: None, value })
+            }
+        }
 
-        Ok(AnyValue::new_void(self))
     }
     pub fn native_function(&mut self, name: &String, _binding_id: &BindingId, args: &Vec<NativeFunctionArg>, is_variadic: bool, return_type: CType) -> Result<AnyValue<'a>> {
         let mut arg_types = Vec::new();
@@ -503,6 +525,15 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
         for expr in &block.exprs {
             self.match_expr(&expr)?;
         }
+        Ok(AnyValue::new_void(self))
+    }
+    pub fn return_stmt(&mut self, inner_expr: &Expr) -> Result<AnyValue<'a>> {
+        let expr = self.match_expr(inner_expr)?;
+
+        let any_value = self.builder.build_insert_value(self.any_value_type.get_undef(), expr.type_id, 0, "")?;
+        let any_value = self.builder.build_insert_value(any_value, expr.value, 1, "")?;
+        self.builder.build_return(Some(&any_value))?;
+
         Ok(AnyValue::new_void(self))
     }
 

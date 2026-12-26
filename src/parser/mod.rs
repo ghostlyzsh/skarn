@@ -81,12 +81,25 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
                         "while" => return self.while_expr(),
                         "effect" => return self.effect(CallableKind::Effect),
                         "expression" => return self.effect(CallableKind::Expression),
-                        name if self.effects.as_ref()
-                            .map(|effects| effects.iter().any(|effect| effect.name == name))
-                            .unwrap_or(false) => {
-                                return self.effect_call();
+                        name if let Some(Some(effect)) = self.effects.as_ref()
+                            .map(|effects| effects.iter().find(|effect| effect.name == name)) => {
+                                let effect = effect.clone();
+                                if effect.kind == CallableKind::Expression {
+                                    return self.effect_call(
+                                        effect.kind,
+                                        effect.parts.iter().filter(|part| matches!(part, CallablePart::Arg(_))).count(),
+                                        &mut effect.parts.iter().skip(1),
+                                    );
+                                } else {
+                                    return self.effect_call(
+                                        effect.kind,
+                                        effect.parts.iter().filter(|part| matches!(part, CallablePart::Arg(_))).count(),
+                                        &mut effect.parts.iter(),
+                                    );
+                                }
                             }
                         "native" => return self.native_function(),
+                        "return" => return self.return_stmt(),
                         _ => {}
                     }
                 }
@@ -159,33 +172,30 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
             Err(self.error(Confused, Span::at(self.current_pos), "Something went wrong: Parser not given effects"))
         }
     }
-    pub fn effect_call(&mut self) -> Result<Expr> {
+    pub fn effect_call<'a>(&mut self, kind: CallableKind, arg_count: usize, effect_parts_iter: &mut impl Iterator<Item = &'a CallablePart>) -> Result<Expr> {
         let Token { kind: Ident(name), span: start_span } = self.next().unwrap() else {
             panic!("Expected identifier for effect call, but got something else (how did this happen?)");
         }; // consume effect name
-        // all of this is safe because we can't have gotten here if the effect doesn't exist
-        let effects = self.effects.as_ref().unwrap().clone();
-        let effect = effects.iter().find(|effect| effect.name == name).unwrap();
-
-        let mut effect_parts_iter = effect.parts.iter();
         let mut expr_args = Vec::new();
         loop {
             if self.is_eof() {
                 break;
             }
             if let Some(Token { kind: Newline, .. }) = self.first() {
-                self.next();
+                if kind == CallableKind::Effect {
+                    self.next();
+                }
                 break;
             }
-            self.parse_effect_part(&mut effect_parts_iter, &mut expr_args)?;
+            self.parse_effect_part(effect_parts_iter, &mut expr_args)?;
         }
-        if expr_args.len() != effect.parts.iter().filter(|p| matches!(p, CallablePart::Arg(_))).count() {
+        if expr_args.len() != arg_count {
             return Err(self.error(UnexpectedToken, Span::at(self.current_pos), "Received wrong number of arguments for effect call"));
         }
 
         Ok(Expr {
             span: Span::new(start_span.start, expr_args.last().map(|expr| expr.span.end).unwrap_or(start_span.end)),
-            kind: ExprKind::CallableCall(effect.kind, name.clone(), expr_args),
+            kind: ExprKind::CallableCall(kind, name.clone(), expr_args),
         })
     }
     pub fn parse_effect_part<'a>(&mut self, effect_parts: &mut impl Iterator<Item = &'a CallablePart>, expr_args: &mut Vec<Expr>) -> Result<()> {
@@ -467,6 +477,16 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
             kind: ExprKind::If(Box::new(condition), block, else_expr.map(Box::new)),
         })
     }
+    pub fn return_stmt(&mut self) -> Result<Expr> {
+        let Token { span: return_span, .. } = self.next().unwrap(); // consume 'return'
+
+        let expr = self.expr()?;
+
+        Ok(Expr {
+            span: Span::new(return_span.start, expr.span.end),
+            kind: ExprKind::Return(Box::new(expr)),
+        })
+    }
     pub fn set_expr(&mut self) -> Result<Expr> {
         // unwrap safe because we just confirmed this token exists
         let Token { span: start_span, .. } = self.next().unwrap();
@@ -522,6 +542,15 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
             match ident.as_str() {
                 "set" => return self.set_expr(),
                 "call" => return self.call_expr(),
+                name if let Some(Some(effect)) = self.effects.as_ref()
+                    .map(|effects| effects.iter().find(|effect| effect.name == name && effect.kind == CallableKind::Expression)) => {
+                    let effect = effect.clone();
+                    return self.effect_call(
+                        effect.kind,
+                        effect.parts.iter().filter(|part| matches!(part, CallablePart::Arg(_))).count(),
+                        &mut effect.parts.iter().skip(1),
+                    );
+                }
                 _ => {}
             }
         }

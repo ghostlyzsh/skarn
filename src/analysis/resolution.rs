@@ -109,6 +109,9 @@ impl Resolver {
                 self.scopes.pop();
                 Ok(())
             }
+            ExprKind::Return(expr) => {
+                self.resolve_expr(expr)
+            }
             ExprKind::Group(inner) => self.resolve_expr(inner),
             ExprKind::Literal(_) => { Ok(()) }
             ExprKind::Callable(_, _, args, block) => {

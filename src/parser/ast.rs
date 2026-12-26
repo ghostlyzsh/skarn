@@ -49,6 +49,7 @@ pub enum ExprKind {
     While(Box<Expr>, Block),
     If(Box<Expr>, Block, Option<Box<Expr>>),
     Block(Block),
+    Return(Box<Expr>),
 
     // expressions
     UnOp(UnOpKind, Box<Expr>),
