@@ -21,8 +21,8 @@ pub enum ExprKind {
     Literal(LitKind),
     Array(Vec<Expr>),
 
-    Effect(String, Vec<ast::EffectArg>, Block),
-    EffectCall(String, Vec<Expr>),
+    Callable(ast::CallableKind, String, Vec<ast::CallableArg>, Block),
+    CallableCall(ast::CallableKind, String, Vec<Expr>),
     NativeFunction(String, BindingId, Vec<NativeFunctionArg>, bool, CType), // function name, argument names, is variadic
     Set(LValue, Box<Expr>),
     If(Box<Expr>, Block, Option<Box<Expr>>),

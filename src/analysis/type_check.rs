@@ -31,21 +31,21 @@ impl TypeChecker {
                     ty: Ty::Any,
                 })
             }
-            ast::ExprKind::Effect(name, args, block) => {
+            ast::ExprKind::Callable(kind, name, args, block) => {
                 let typed_block = self.check_block(block)?;
                 Ok(typed_ast::Expr {
-                    kind: typed_ast::ExprKind::Effect(name.clone(), args.clone(), typed_block),
+                    kind: typed_ast::ExprKind::Callable(*kind, name.clone(), args.clone(), typed_block),
                     ty: Ty::Void,
                     span: expr.span,
                 })
             }
-            ast::ExprKind::EffectCall(name, args) => {
+            ast::ExprKind::CallableCall(kind, name, args) => {
                 let mut typed_args = Vec::new();
                 for arg in args.iter() {
                     typed_args.push(self.check_expr(arg)?);
                 }
                 Ok(typed_ast::Expr {
-                    kind: typed_ast::ExprKind::EffectCall(name.clone(), typed_args),
+                    kind: typed_ast::ExprKind::CallableCall(*kind, name.clone(), typed_args),
                     ty: Ty::Void,
                     span: expr.span,
                 })

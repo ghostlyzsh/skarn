@@ -79,6 +79,7 @@ pub enum ErrorKind {
     UnclosedString,
     IndentationError,
     InvalidLValue,
+    MissingEffectName,
 
     // analysis error
     UnresolvedVariable,

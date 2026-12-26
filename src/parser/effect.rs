@@ -1,18 +1,26 @@
 use crate::lexer::{Token, TokenKind};
-use crate::parser::ast::{Effect, EffectArg, EffectPart};
+use crate::parser::ast::{Callable, CallableArg, CallableKind, CallablePart};
 use crate::parser::Parser;
 use anyhow::*;
 use crate::span::error::ErrorKind;
 use crate::span::Span;
 
 impl<T: Iterator<Item = Token> + Clone> Parser<T> {
-    pub fn find_effect(&mut self) -> Result<Option<Effect>> {
+    pub fn find_effect(&mut self) -> Result<Option<Callable>> {
         loop {
             if let Some(peek) = self.first() && let TokenKind::Ident(ident) = &peek.kind && ident == "effect" {
                 // this is an effect
                 let effect = self.next().unwrap();
 
-                let effect = self.top_level_effect(effect.clone())?;
+                let effect = self.top_level_callable(effect.clone(), CallableKind::Effect)?;
+                self.eat_until(TokenKind::Newline);
+                return Ok(Some(effect));
+            }
+            if let Some(peek) = self.first() && let TokenKind::Ident(ident) = &peek.kind && ident == "expression" {
+                // this is an expression
+                let effect = self.next().unwrap();
+
+                let effect = self.top_level_callable(effect.clone(), CallableKind::Expression)?;
                 self.eat_until(TokenKind::Newline);
                 return Ok(Some(effect));
             }
@@ -22,26 +30,31 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
             }
         }
     }
-    pub fn top_level_effect(&mut self, effect_ident: Token) -> Result<Effect> {
-        let effect_name_token = self.next()
-            .ok_or(self.error(ErrorKind::EarlyEof, Span::at(self.current_pos), "Expected effect name"))?;
-        let effect_name = if let TokenKind::Ident(ident) = effect_name_token.kind {
-            ident
-        } else {
-            return Err(self.error(ErrorKind::UnexpectedToken, effect_name_token.span, "Expected effect name"));
-        };
-        let mut effect_parts = Vec::new();
+    fn top_level_callable(&mut self, starting_ident: Token, kind: CallableKind) -> Result<Callable> {
+        let mut callable_name = if kind == CallableKind::Effect {
+            let effect_name_token = self.next()
+                .ok_or(self.error(ErrorKind::EarlyEof, Span::at(self.current_pos), "Expected effect name"))?;
+            if let TokenKind::Ident(ident) = effect_name_token.kind {
+                Some(ident)
+            } else {
+                return Err(self.error(ErrorKind::UnexpectedToken, effect_name_token.span, "Expected effect name"));
+            }
+        } else { None };
+        let mut callable_parts = Vec::new();
         loop {
             if let Some(token) = self.first() {
                 match token.kind {
                     TokenKind::Lt => {
                         self.next(); // consume the '<'
                         let arg = self.effect_arg(token.clone())?;
-                        effect_parts.push(EffectPart::Arg(arg));
+                        callable_parts.push(CallablePart::Arg(arg));
                     }
                     TokenKind::Ident(ident) => {
                         self.next(); // consume the identifier
-                        effect_parts.push(EffectPart::Ident(ident));
+                        if kind == CallableKind::Expression && callable_name.is_none() {
+                            callable_name = Some(ident.clone());
+                        }
+                        callable_parts.push(CallablePart::Ident(ident));
                     }
                     TokenKind::OpenSquare => {
                         self.next(); // consume the '['
@@ -53,14 +66,14 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
                             };
                             match token.kind {
                                 TokenKind::Ident(ident) => {
-                                    effect_part_list.push(EffectPart::Ident(ident));
+                                    effect_part_list.push(CallablePart::Ident(ident));
                                 }
                                 TokenKind::Lt => {
                                     if loop_count == 0 {
                                         return Err(self.error(ErrorKind::UnexpectedToken, token.span, "Argument cannot be first element of an optional part"));
                                     }
                                     let arg = self.effect_arg(token.clone())?;
-                                    effect_parts.push(EffectPart::Arg(arg));
+                                    callable_parts.push(CallablePart::Arg(arg));
                                 }
                                 TokenKind::CloseSquare => break,
                                 TokenKind::Newline => {
@@ -75,7 +88,7 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
                         if effect_part_list.is_empty() {
                             return Err(self.error(ErrorKind::UnexpectedToken, token.span, "Optional statement should not be empty"));
                         }
-                        effect_parts.push(EffectPart::Optional(effect_part_list));
+                        callable_parts.push(CallablePart::Optional(effect_part_list));
                     }
                     TokenKind::Colon => {
                         self.next(); // consume the ':'
@@ -85,7 +98,7 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
                         return Err(self.error(ErrorKind::UnexpectedToken, token.span, "Expected ':' at end of effect declaration"));
                     }
                     _ => {
-                        return Err(self.error(ErrorKind::UnexpectedToken, token.span, "Unexpected token"));
+                        return Err(self.error(ErrorKind::UnexpectedToken, token.span, "Unexpected token in effect declaration"));
                     }
                 }
             } else {
@@ -102,13 +115,25 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
             return Err(self.error(ErrorKind::EarlyEof, Span::at(self.current_pos), "Expected newline after effect declaration"));
         }
 
-        Ok(Effect {
-            name: effect_name,
-            parts: effect_parts,
-            span: Span::new(effect_ident.span.start, effect_name_token.span.end),
+        let callable_name = if let Some(callable_name) = callable_name {
+            callable_name
+        } else {
+            if kind == CallableKind::Effect {
+                return Err(self.error(ErrorKind::MissingEffectName, Span::new(starting_ident.span.start, self.current_pos),
+                                      "Expected effect name"));
+            } else {
+                return Err(self.error(ErrorKind::MissingEffectName, Span::new(starting_ident.span.start, self.current_pos),
+                                      "Expected an identifier in expression declaration"));
+            }
+        };
+        Ok(Callable {
+            kind,
+            name: callable_name,
+            parts: callable_parts,
+            span: Span::new(starting_ident.span.start, self.current_pos),
         })
     }
-    pub fn effect_arg(&mut self, first: Token) -> Result<EffectArg> {
+    pub fn effect_arg(&mut self, first: Token) -> Result<CallableArg> {
         let arg_name = if let Some(token) = self.first() {
             if let TokenKind::Ident(ident) = token.kind {
                 ident
@@ -129,7 +154,7 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
         }
         // unwrap is safe because first just worked
         let gt_token = self.next().unwrap();
-        Ok(EffectArg {
+        Ok(CallableArg {
             name: arg_name,
             binding_id: None,
             span: Span::new(first.span.start, gt_token.span.end),

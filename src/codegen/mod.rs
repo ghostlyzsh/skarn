@@ -13,7 +13,7 @@ use inkwell::types::{AsTypeRef, BasicMetadataTypeEnum, BasicType, BasicTypeEnum,
 use inkwell::values::{AnyValue as iAnyValue, AnyValueEnum, AsValueRef, BasicValue, BasicValueEnum, FunctionValue, InstructionOpcode, IntValue, PointerValue};
 use crate::analysis::BindingId;
 use crate::analysis::typed_ast::{BinOpKind, Block, CType, Call, Expr, ExprKind, LValue, LValueKind, LitKind, NativeFunctionArg, UnOpKind, UnOpLValueKind, Variable};
-use crate::parser::ast::{ConcreteTy, EffectArg};
+use crate::parser::ast::{ConcreteTy, CallableArg};
 
 const VOID_ID: u64 = 0;
 const INT_ID: u64 = 1;
@@ -291,7 +291,7 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
     }
 
     // &CodegenContext reference is necessary to prevent double frees
-    pub fn start_codegen(&mut self, exprs: Vec<Expr>) -> Result<FunctionValue> {
+    pub fn start_codegen(&mut self, exprs: Vec<Expr>) -> Result<FunctionValue<'a>> {
         let function_type = self.context.void_type().fn_type(&[], false);
         let main = self.module.add_function("main", function_type, None);
 
@@ -342,10 +342,10 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
             ExprKind::Group(inner) => {
                 self.match_expr(inner)
             }
-            ExprKind::Effect(name, args, block) => {
+            ExprKind::Callable(_, name, args, block) => {
                 self.effect_decl(name, args, block)
             }
-            ExprKind::EffectCall(name, args) => {
+            ExprKind::CallableCall(_, name, args) => {
                 self.effect_call(name, args)
             }
             ExprKind::NativeFunction(name, binding_id, args, is_variadic, return_type) => {
@@ -363,7 +363,7 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
         }
     }
 
-    pub fn effect_decl(&mut self, name: &String, args: &Vec<EffectArg>, block: &Block) -> Result<AnyValue<'a>> {
+    pub fn effect_decl(&mut self, name: &String, args: &Vec<CallableArg>, block: &Block) -> Result<AnyValue<'a>> {
         // For now, just emit the block of the effect
         let orig_bb = self.builder.get_insert_block().unwrap();
 
@@ -499,7 +499,7 @@ impl<'ctx, 'a> CodegenContext<'ctx, 'a> {
         Ok(AnyValue::new_void(self))
     }
 
-    pub fn emit_block(&mut self, block: &Block) -> Result<AnyValue> {
+    pub fn emit_block(&mut self, block: &Block) -> Result<AnyValue<'a>> {
         for expr in &block.exprs {
             self.match_expr(&expr)?;
         }

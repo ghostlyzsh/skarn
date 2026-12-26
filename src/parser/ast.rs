@@ -3,20 +3,26 @@ use crate::analysis::BindingId;
 use crate::analysis::typed_ast::CType;
 use crate::span::Span;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallableKind {
+    Effect,
+    Expression,
+}
 #[derive(Debug, Clone, PartialEq)]
-pub struct Effect {
+pub struct Callable {
+    pub kind: CallableKind,
     pub name: String,
-    pub parts: Vec<EffectPart>,
+    pub parts: Vec<CallablePart>,
     pub span: Span,
 }
 #[derive(Debug, Clone, PartialEq)]
-pub enum EffectPart {
+pub enum CallablePart {
     Ident(String),
-    Arg(EffectArg),
-    Optional(Vec<EffectPart>),
+    Arg(CallableArg),
+    Optional(Vec<CallablePart>),
 }
 #[derive(Debug, Clone, PartialEq)]
-pub struct EffectArg {
+pub struct CallableArg {
     pub name: String,
     pub binding_id: Option<BindingId>,
     pub span: Span,
@@ -36,8 +42,8 @@ pub enum ExprKind {
     Array(Vec<Expr>),
 
     // statements
-    Effect(String, Vec<EffectArg>, Block),
-    EffectCall(String, Vec<Expr>),
+    Callable(CallableKind, String, Vec<CallableArg>, Block),
+    CallableCall(CallableKind, String, Vec<Expr>),
     NativeFunction(String, Option<BindingId>, Vec<NativeFunctionArg>, bool, CType), // bool: is variadic
     Set(LValue, Box<Expr>),
     While(Box<Expr>, Block),

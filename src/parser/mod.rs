@@ -1,6 +1,6 @@
 use crate::lexer::{Token, TokenKind};
 use crate::lexer::TokenKind::*;
-use crate::parser::ast::{BinOpKind, Block, Call, ConcreteTy, Effect, EffectPart, Expr, ExprKind, LitKind, NativeFunctionArg, UnOpKind, UnOpLValueKind, Variable};
+use crate::parser::ast::{BinOpKind, Block, Call, ConcreteTy, Callable, CallablePart, Expr, ExprKind, LitKind, NativeFunctionArg, UnOpKind, UnOpLValueKind, Variable, CallableKind};
 use anyhow::{Error, Result};
 use crate::analysis::typed_ast::CType;
 use crate::span::error::{ErrorKind, PError};
@@ -17,7 +17,7 @@ pub struct Parser<T: Iterator<Item = Token>> {
     line: usize,
     source_file: SourceFile,
     indentation_stack: Vec<usize>,
-    effects: Option<Vec<Effect>>,
+    effects: Option<Vec<Callable>>,
 }
 impl<T: Iterator<Item = Token> + Clone> Parser<T> {
     pub fn new(tokenizer: T, source_file: SourceFile) -> Self {
@@ -30,7 +30,7 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
             effects: None,
         }
     }
-    pub fn with_effects(mut self, effects: Vec<Effect>) -> Self {
+    pub fn with_effects(mut self, effects: Vec<Callable>) -> Self {
         self.effects = Some(effects);
         self
     }
@@ -79,7 +79,8 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
                     match ident.as_str() {
                         "if" => return self.if_expr(),
                         "while" => return self.while_expr(),
-                        "effect" => return self.effect(),
+                        "effect" => return self.effect(CallableKind::Effect),
+                        "expression" => return self.effect(CallableKind::Expression),
                         name if self.effects.as_ref()
                             .map(|effects| effects.iter().any(|effect| effect.name == name))
                             .unwrap_or(false) => {
@@ -121,13 +122,13 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
         }
         Ok(expr)
     }
-    pub fn effect(&mut self) -> Result<Expr> {
+    pub fn effect(&mut self, kind: CallableKind) -> Result<Expr> {
         // because top level effects are processed before this, we know the top level syntax is correct
         let Token { span: start_span, .. } = self.next().unwrap(); // consume 'effect'
         let ident = if let Some(Token { kind: Ident(ident), .. }) = self.next() {
             ident
         } else {
-            return Err(self.error(ErrorKind::UnexpectedToken, Span::at(self.current_pos), "Expected effect name"));
+            return Err(self.error(UnexpectedToken, Span::at(self.current_pos), "Expected effect name"));
         };
         if let Some(effects) = self.effects.clone() {
             let Some(effect) = effects.iter().find(|effect| effect.name == ident) else {
@@ -149,8 +150,8 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
             self.indentation_stack.pop();
             Ok(Expr {
                 span: Span::new(start_span.start, block.span.end),
-                kind: ExprKind::Effect(effect.name.clone(), effect.parts.iter().filter_map(|p| match p {
-                    EffectPart::Arg(arg) => Some(arg.clone()),
+                kind: ExprKind::Callable(kind, effect.name.clone(), effect.parts.iter().filter_map(|p| match p {
+                    CallablePart::Arg(arg) => Some(arg.clone()),
                     _ => None,
                 }).collect::<Vec<_>>(), block),
             })
@@ -178,51 +179,51 @@ impl<T: Iterator<Item = Token> + Clone> Parser<T> {
             }
             self.parse_effect_part(&mut effect_parts_iter, &mut expr_args)?;
         }
-        if expr_args.len() != effect.parts.iter().filter(|p| matches!(p, EffectPart::Arg(_))).count() {
+        if expr_args.len() != effect.parts.iter().filter(|p| matches!(p, CallablePart::Arg(_))).count() {
             return Err(self.error(UnexpectedToken, Span::at(self.current_pos), "Received wrong number of arguments for effect call"));
         }
 
         Ok(Expr {
             span: Span::new(start_span.start, expr_args.last().map(|expr| expr.span.end).unwrap_or(start_span.end)),
-            kind: ExprKind::EffectCall(name.clone(), expr_args),
+            kind: ExprKind::CallableCall(effect.kind, name.clone(), expr_args),
         })
     }
-    pub fn parse_effect_part<'a>(&mut self, effect_parts: &mut impl Iterator<Item = &'a EffectPart>, expr_args: &mut Vec<Expr>) -> Result<()> {
+    pub fn parse_effect_part<'a>(&mut self, effect_parts: &mut impl Iterator<Item = &'a CallablePart>, expr_args: &mut Vec<Expr>) -> Result<()> {
         let Some(next_part) = effect_parts.next() else {
             return Err(self.error(UnexpectedToken, Span::at(self.current_pos), "Received wrong number of arguments for effect call"));
         };
         match next_part {
-            EffectPart::Ident(part_ident) => {
+            CallablePart::Ident(part_ident) => {
                 if let Some(Token { kind: Ident(ident), .. }) = self.first() && ident == *part_ident {
                     self.next(); // consume identifier
                 } else {
                     return Err(self.error(UnexpectedToken, Span::at(self.current_pos), "Expected identifier for effect call"));
                 }
             }
-            EffectPart::Optional(effect_parts) => {
+            CallablePart::Optional(effect_parts) => {
                 // error is thrown earlier if effect_parts is empty, so unwrap is safe
                 let first = effect_parts.first().expect("Optional effect parts was empty");
 
                 self.parse_optional_part(first, &mut effect_parts.iter(), expr_args)?;
             }
-            EffectPart::Arg(_) => {
+            CallablePart::Arg(_) => {
                 expr_args.push(self.expr()?);
             }
         }
         Ok(())
     }
-    pub fn parse_optional_part<'a>(&mut self, first: &EffectPart, effect_parts: &mut (impl Iterator<Item = &'a EffectPart> + Clone), expr_args: &mut Vec<Expr>) -> Result<bool> {
+    pub fn parse_optional_part<'a>(&mut self, first: &CallablePart, effect_parts: &mut (impl Iterator<Item = &'a CallablePart> + Clone), expr_args: &mut Vec<Expr>) -> Result<bool> {
         effect_parts.next(); // consume first
         match first {
-            EffectPart::Ident(part_ident) => {
+            CallablePart::Ident(part_ident) => {
                 if let Some(Token { kind: Ident(ident), .. }) = self.first() && ident == *part_ident {
                     self.next(); // consume ident
                 } else {
                     return Ok(false);
                 }
             }
-            EffectPart::Arg(_) => unreachable!(),
-            EffectPart::Optional(optional) => {
+            CallablePart::Arg(_) => unreachable!(),
+            CallablePart::Optional(optional) => {
                 let first = optional.first().expect("Optional effect parts was empty");
 
                 self.parse_optional_part(first, &mut optional.iter(), expr_args)?;

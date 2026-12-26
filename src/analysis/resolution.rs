@@ -111,7 +111,7 @@ impl Resolver {
             }
             ExprKind::Group(inner) => self.resolve_expr(inner),
             ExprKind::Literal(_) => { Ok(()) }
-            ExprKind::Effect(_, args, block) => {
+            ExprKind::Callable(_, _, args, block) => {
                 let previous_scope_stack = self.scopes.clone();
                 self.scopes = self.scopes.iter().filter(|scope| scope.scope_type == ScopeType::NativeFunction).cloned().collect::<Vec<Scope>>();
                 let mut scope = Scope::new(ScopeType::Block);
@@ -128,7 +128,7 @@ impl Resolver {
                 self.scopes = previous_scope_stack;
                 Ok(())
             }
-            ExprKind::EffectCall(_, args) => {
+            ExprKind::CallableCall(_, _, args) => {
                 for expr in args.iter_mut() {
                     self.resolve_expr(expr)?;
                 }
